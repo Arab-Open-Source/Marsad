@@ -1,6 +1,10 @@
 defmodule MarsadWeb.Desktop.DockerPanel do
   @moduledoc "Docker containers panel (function component; events live in DesktopLive)."
   use MarsadWeb, :html
+
+  alias Marsad.Fleet.Services
+  alias MarsadWeb.Desktop.Logs
+
   import MarsadWeb.Components.EmptyState
   import MarsadWeb.Components.LoadingState
 
@@ -409,7 +413,7 @@ defmodule MarsadWeb.Desktop.DockerPanel do
             class="select select-xs select-bordered"
             aria-label="Log lines"
           >
-            <option :for={n <- [50, 100, 200, 500, 1000]} value={n} selected={@state.logs.tail == n}>
+            <option :for={n <- Logs.tail_sizes()} value={n} selected={@state.logs.tail == n}>
               last {n}
             </option>
           </select>
@@ -1125,5 +1129,101 @@ defmodule MarsadWeb.Desktop.DockerPanel do
       _ ->
         Enum.sort_by(containers, fn c -> String.downcase(c.name) end)
     end
+  end
+
+  # --- Panel state (pure builders; moved from DesktopLive) -------------------
+
+  def fresh_state(server_id) do
+    %{
+      server_id: server_id,
+      data: nil,
+      list_ref: nil,
+      filter: "",
+      status: "all",
+      sort: "name",
+      tab: "containers",
+      logs: nil,
+      logs_ref: nil,
+      stats: nil,
+      stats_ref: nil,
+      inspect: nil,
+      inspect_ref: nil,
+      busy: nil,
+      action_ref: nil,
+      images: nil,
+      images_ref: nil,
+      stacks: nil,
+      stacks_ref: nil,
+      expanded_stack: nil,
+      stack_services: nil,
+      audit: []
+    }
+  end
+
+  def stack_config(%{stacks: {:ok, projects}}, name) do
+    case Enum.find(projects, &(&1.name == name)) do
+      %{config: ""} -> nil
+      %{config: config} -> config
+      _ -> nil
+    end
+  end
+
+  def stack_config(_, _), do: nil
+
+  def valid_status(s) when s in ~w(all running exited), do: s
+  def valid_status(_), do: "all"
+
+  def valid_sort(s) when s in ~w(name state image), do: s
+  def valid_sort(_), do: "name"
+
+  # --- Background fetchers (spawn tasks that report back to the LiveView) -----
+
+  def spawn_list(parent, server_id) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(parent, {:docker_list, ref, server_id, Services.docker_containers(server_id)})
+    end)
+
+    ref
+  end
+
+  def spawn_logs(parent, sid, name, opts) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(
+        parent,
+        {:docker_logs_done, ref, sid, name, opts, Services.docker_logs(sid, name, opts)}
+      )
+    end)
+
+    ref
+  end
+
+  def spawn_stats(parent, sid) do
+    ref = make_ref()
+    Task.start(fn -> send(parent, {:docker_stats_done, ref, sid, Services.docker_stats(sid)}) end)
+    ref
+  end
+
+  def spawn_images(parent, sid) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(parent, {:docker_images_done, ref, sid, Services.docker_images(sid)})
+    end)
+
+    ref
+  end
+
+  def spawn_stacks(parent, sid) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(parent, {:docker_stacks_done, ref, sid, Services.compose_projects(sid)})
+    end)
+
+    ref
   end
 end

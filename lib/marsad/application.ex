@@ -10,6 +10,7 @@ defmodule Marsad.Application do
     children = [
       MarsadWeb.Telemetry,
       Marsad.Repo,
+      Marsad.Reports.Scheduler,
       {Ecto.Migrator,
        repos: Application.fetch_env!(:marsad, :ecto_repos), skip: skip_migrations?()},
       {DNSCluster, query: Application.get_env(:marsad, :dns_cluster_query) || :ignore},

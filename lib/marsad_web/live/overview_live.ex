@@ -23,10 +23,18 @@ defmodule MarsadWeb.OverviewLive do
             do: {server.id, Metrics.list_snapshots(server.id, limit: 1) |> List.first()}
       )
 
+    summary = %{
+      total: length(servers),
+      online: Enum.count(servers, &(&1.status == "online")),
+      offline: Enum.count(servers, &(&1.status == "offline")),
+      other: Enum.count(servers, fn s -> s.status not in ["online", "offline"] end)
+    }
+
     {:ok,
      socket
      |> assign(:page_title, "Fleet Overview")
      |> assign(:servers, servers)
+     |> assign(:summary, summary)
      |> assign(:audits, audits)
      |> assign(:latest, latest)}
   end
@@ -46,7 +54,7 @@ defmodule MarsadWeb.OverviewLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash}>
+    <Layouts.app flash={@flash} show_nav active_nav={:overview}>
       <div id="overview-page" class="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -79,85 +87,116 @@ defmodule MarsadWeb.OverviewLive do
           </div>
         </div>
 
-        <%!-- Server cards --%>
-        <div class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div
-            :for={server <- @servers}
-            id={"overview-server-#{server.id}"}
-            class="card border border-base-content/10 bg-base-100 shadow-lg"
-          >
-            <div class="card-body gap-3">
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <h2 class="truncate text-base font-semibold">{server.name}</h2>
-                  <p class="truncate font-mono text-xs text-base-content/50">
+        <%!-- Fleet summary --%>
+        <section
+          id="overview-summary"
+          aria-label="Fleet summary"
+          class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4"
+        >
+          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
+            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
+              Total hosts
+            </p>
+            <p id="overview-summary-total" class="mt-1 font-mono text-2xl font-semibold">
+              {@summary.total}
+            </p>
+          </div>
+          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
+            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">Online</p>
+            <p id="overview-summary-online" class="mt-1 font-mono text-2xl font-semibold text-success">
+              {@summary.online}
+            </p>
+          </div>
+          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
+            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
+              Offline
+            </p>
+            <p id="overview-summary-offline" class="mt-1 font-mono text-2xl font-semibold text-error">
+              {@summary.offline}
+            </p>
+          </div>
+          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
+            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
+              Unknown / other
+            </p>
+            <p id="overview-summary-other" class="mt-1 font-mono text-2xl font-semibold">
+              {@summary.other}
+            </p>
+          </div>
+        </section>
+
+        <%!-- Servers table --%>
+        <div class="mt-6 overflow-x-auto rounded-box border border-base-content/10 bg-base-100">
+          <table id="overview-servers" class="table table-sm">
+            <thead>
+              <tr>
+                <th>Server</th>
+                <th>Status</th>
+                <th>Load</th>
+                <th>Disk</th>
+                <th>RAM</th>
+                <th>Last seen</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={server <- @servers} id={"overview-server-#{server.id}"}>
+                <% snap = Map.get(@latest, server.id) %>
+                <td>
+                  <span class="font-medium">{server.name}</span>
+                  <span class="block font-mono text-xs text-base-content/50">
                     {server.username}@{server.host}:{server.port}
-                  </p>
-                </div>
-                <span class={[
-                  "badge gap-1.5",
-                  server.status == "online" && "badge-success",
-                  server.status == "offline" && "badge-error",
-                  server.status not in ["online", "offline"] && "badge-ghost"
-                ]}>
-                  <span class="size-1.5 rounded-full bg-current"></span>{server.status || "unknown"}
-                </span>
-              </div>
-
-              <% snap = Map.get(@latest, server.id) %>
-              <div class="grid grid-cols-3 gap-2 text-center">
-                <div class="rounded-xl bg-base-200/60 p-2">
-                  <p class="text-[10px] uppercase tracking-wide text-base-content/50">CPU</p>
-                  <p class="font-mono text-sm font-semibold">{load_pct(snap) || "—"}%</p>
-                </div>
-                <div class="rounded-xl bg-base-200/60 p-2">
-                  <p class="text-[10px] uppercase tracking-wide text-base-content/50">Disk</p>
-                  <p class="font-mono text-sm font-semibold">
-                    {pct(snap && snap.disk_used_mb, snap && snap.disk_total_mb) || "—"}%
-                  </p>
-                </div>
-                <div class="rounded-xl bg-base-200/60 p-2">
-                  <p class="text-[10px] uppercase tracking-wide text-base-content/50">RAM</p>
-                  <p class="font-mono text-sm font-semibold">
-                    {pct(snap && snap.mem_used_mb, snap && snap.mem_total_mb) || "—"}%
-                  </p>
-                </div>
-              </div>
-
-              <div class="flex items-center justify-between text-[11px] text-base-content/50">
-                <span>
-                  Last seen:
+                  </span>
+                </td>
+                <td>
+                  <span class={[
+                    "badge badge-sm gap-1.5",
+                    server.status == "online" && "badge-success",
+                    server.status == "offline" && "badge-error",
+                    server.status not in ["online", "offline"] && "badge-ghost"
+                  ]}>
+                    <span class="size-1.5 rounded-full bg-current"></span>{server.status || "unknown"}
+                  </span>
+                </td>
+                <td class="font-mono">{load_pct(snap) || "—"}%</td>
+                <td class="font-mono">
+                  {pct(snap && snap.disk_used_mb, snap && snap.disk_total_mb) || "—"}%
+                </td>
+                <td class="font-mono">
+                  {pct(snap && snap.mem_used_mb, snap && snap.mem_total_mb) || "—"}%
+                </td>
+                <td class="whitespace-nowrap text-base-content/60">
                   <%= if server.last_seen_at do %>
                     {Calendar.strftime(server.last_seen_at, "%m/%d %H:%M")}
                   <% else %>
                     never
                   <% end %>
-                </span>
-                <.link
-                  navigate={~p"/desktop?open=terminal&server=#{server.id}"}
-                  id={"overview-terminal-#{server.id}"}
-                  class="link link-primary"
-                >
-                  Open terminal →
-                </.link>
-              </div>
-            </div>
-          </div>
+                </td>
+                <td class="text-right">
+                  <.link
+                    navigate={~p"/desktop?open=terminal&server=#{server.id}"}
+                    id={"overview-terminal-#{server.id}"}
+                    class="btn btn-ghost btn-xs"
+                  >
+                    Terminal →
+                  </.link>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-          <div
-            :if={@servers == []}
-            id="overview-empty"
-            class="card col-span-full border border-dashed border-base-content/20 bg-base-100/50"
-          >
-            <div class="card-body items-center text-center">
-              <.icon name="hero-server-stack" class="size-10 text-base-content/30" />
-              <h2 class="text-lg font-semibold">No servers yet</h2>
-              <p class="text-sm text-base-content/60">
-                Add a server from the desktop's Servers app to get started.
-              </p>
-              <.link navigate={~p"/desktop?open=servers"} class="btn btn-primary btn-sm mt-2">Add a server</.link>
-            </div>
-          </div>
+        <div
+          :if={@servers == []}
+          id="overview-empty"
+          class="mt-4 rounded-box border border-dashed border-base-content/20 bg-base-100/50 p-8 text-center"
+        >
+          <.icon name="hero-server-stack" class="mx-auto size-10 text-base-content/30" />
+          <h2 class="mt-2 text-base font-semibold">No servers yet</h2>
+          <p class="mt-1 text-sm text-base-content/60">
+            Add a server from the desktop's Servers app to get started.
+          </p>
+          <.link navigate={~p"/desktop?open=servers"} class="btn btn-primary btn-sm mt-3">Add a server</.link>
         </div>
 
         <%!-- Recent activity --%>

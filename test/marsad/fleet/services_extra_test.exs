@@ -36,6 +36,23 @@ defmodule Marsad.Fleet.ServicesExtraTest do
     assert Services.parse_systemctl("") == []
   end
 
+  test "parse_systemctl strips the failed-unit bullet prefix" do
+    out =
+      "● bad.service loaded failed failed Broken thing\n" <>
+        "ok.service loaded active running Fine\n"
+
+    assert [
+             %{
+               unit: "bad.service",
+               load: "loaded",
+               active: "failed",
+               sub: "failed",
+               description: "Broken thing"
+             },
+             %{unit: "ok.service", description: "Fine"}
+           ] = Services.parse_systemctl(out)
+  end
+
   test "parse_nginx_files skips bad sizes" do
     assert Services.parse_nginx_files("/a|10\n/b|-5\n/c|xx\nno-pipe\n") == [
              %{path: "/a", size: 10}

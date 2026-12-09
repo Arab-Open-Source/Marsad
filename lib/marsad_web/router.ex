@@ -49,11 +49,13 @@ defmodule MarsadWeb.Router do
       live "/overview", OverviewLive, :index
       live "/activity", ActivityLive, :index
       live "/snippets", SnippetsLive, :index
+      live "/reports", ReportsLive, :index
     end
 
     get "/files/download", FileDownloadController, :download
     get "/docker/logs/download", DockerLogsController, :download
     get "/systemd/logs/download", SystemdLogsController, :download
+    get "/reports/fleet.csv", ReportsController, :fleet_csv
   end
 
   # Other scopes may use custom stacks.

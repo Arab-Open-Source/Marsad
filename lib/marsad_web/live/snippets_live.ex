@@ -218,7 +218,7 @@ defmodule MarsadWeb.SnippetsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Layouts.app flash={@flash}>
+    <Layouts.app flash={@flash} show_nav active_nav={:snippets}>
       <div id="snippets-page" class="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>

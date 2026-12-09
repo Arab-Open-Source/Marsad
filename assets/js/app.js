@@ -30,13 +30,18 @@ import { ChartHook } from "./hooks/chart"
 import { ConnectionStatus } from "./hooks/connection_status"
 import { Toast } from "./hooks/toast"
 const AutoFocus = { mounted() { this.el.focus() } }
+const PrintButton = {
+  mounted() {
+    this.el.addEventListener("click", () => window.print())
+  },
+}
 import { initToastHandler } from "./toast-handler"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, XtermTerminal, CodeEditor, ChartHook, ConnectionStatus, Toast, AutoFocus},
+  hooks: {...colocatedHooks, XtermTerminal, CodeEditor, ChartHook, ConnectionStatus, Toast, AutoFocus, PrintButton},
 })
 
 // Show progress bar on live navigation and form submits

@@ -2,6 +2,9 @@ defmodule MarsadWeb.Desktop.SystemdPanel do
   @moduledoc "systemd units panel (function component; events live in DesktopLive)."
   use MarsadWeb, :html
 
+  alias Marsad.Fleet.Services
+  alias MarsadWeb.Desktop.Logs
+
   attr :servers, :list, required: true
   attr :state, :map, required: true
   attr :appearance, :map, required: false, default: %{mode: "dark"}
@@ -592,7 +595,7 @@ defmodule MarsadWeb.Desktop.SystemdPanel do
                   class="select select-xs select-bordered h-6 min-h-0 py-0 text-xs"
                 >
                   <option
-                    :for={n <- [50, 100, 200, 500, 1000]}
+                    :for={n <- Logs.tail_sizes()}
                     value={n}
                     selected={Map.get(logs, :tail, 200) == n}
                   >
@@ -1011,4 +1014,126 @@ defmodule MarsadWeb.Desktop.SystemdPanel do
 
   defp filtered_log_text(%{text: text}) when is_binary(text), do: text
   defp filtered_log_text(_), do: ""
+
+  # --- Panel state (pure builders; moved from DesktopLive) -------------------
+
+  def fresh_state(server_id) do
+    %{
+      server_id: server_id,
+      data: nil,
+      data_ref: nil,
+      filter: "",
+      state: "all",
+      sort: "name",
+      unit_type: "service",
+      logs: nil,
+      logs_ref: nil,
+      log_tail: 200,
+      log_priority: nil,
+      detail: nil,
+      detail_ref: nil,
+      unit_preview: nil,
+      preview_ref: nil,
+      busy: nil,
+      action_ref: nil,
+      last_refreshed_at: nil,
+      auto_refresh: false,
+      create: nil,
+      create_ref: nil
+    }
+  end
+
+  def unit_template(name) do
+    desc =
+      name
+      |> String.replace(~r/\.(service|timer|socket|target)$/, "")
+      |> String.replace("-", " ")
+      |> String.trim()
+
+    desc = if desc == "", do: "My Service", else: desc
+
+    """
+    [Unit]
+    Description=#{desc}
+    After=network.target
+
+    [Service]
+    Type=simple
+    ExecStart=/usr/bin/env #{desc}
+    Restart=always
+    RestartSec=5
+
+    [Install]
+    WantedBy=multi-user.target
+    """
+    |> String.trim_leading()
+  end
+
+  def parse_sid(id) do
+    case Integer.parse(to_string(id)) do
+      {n, ""} when n > 0 -> {:ok, n}
+      _ -> :error
+    end
+  end
+
+  def log_opts(s, overrides \\ []) do
+    tail = Keyword.get(overrides, :tail, Map.get(s, :log_tail, 200))
+
+    {:ok, tail} = Logs.parse_log_tail(tail)
+
+    priority = Keyword.get(overrides, :priority, Map.get(s, :log_priority))
+
+    priority =
+      if priority in ~w(emerg alert crit err warning notice info debug), do: priority, else: nil
+
+    [tail: tail, priority: priority]
+  end
+
+  def valid_unit_type(type) when type in ~w(service timer socket), do: type
+  def valid_unit_type(_), do: "service"
+
+  # --- Background fetchers (spawn tasks that report back to the LiveView) -----
+
+  def spawn_units(parent, sid, type) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(parent, {:systemd_loaded, ref, sid, type, Services.systemd_units(sid, type)})
+    end)
+
+    ref
+  end
+
+  def spawn_logs(parent, sid, name, opts) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(
+        parent,
+        {:systemd_logs_done, ref, sid, name, opts, Services.systemd_logs(sid, name, opts)}
+      )
+    end)
+
+    ref
+  end
+
+  def spawn_detail(parent, sid, name) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(parent, {:systemd_detail_done, ref, sid, name, Services.systemd_status(sid, name)})
+    end)
+
+    ref
+  end
+
+  def spawn_unit(parent, sid, name) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(parent, {:systemd_unit_done, ref, sid, name, Services.systemd_unit_file(sid, name)})
+    end)
+
+    ref
+  end
 end

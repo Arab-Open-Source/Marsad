@@ -26,8 +26,10 @@ defmodule MarsadWeb.DesktopLive do
   alias Marsad.Terminal
   alias MarsadWeb.Desktop.DockerPanel
   alias MarsadWeb.Desktop.FilesComponent
+  alias MarsadWeb.Desktop.Logs
   alias MarsadWeb.Desktop.NginxPanel
   alias MarsadWeb.Desktop.SystemdPanel
+  alias MarsadWeb.Desktop.Windows
 
   @apps [
     %{id: "terminal", name: "Terminal", icon: "hero-command-line", desc: "SSH terminal"},
@@ -1997,9 +1999,9 @@ defmodule MarsadWeb.DesktopLive do
           _, _ -> :ok
         end
 
-        # Prune old data occasionally (1% chance)
+        # Fold aged snapshots into hourly rollups occasionally (1% chance)
         if :rand.uniform(100) == 1 do
-          Task.start(fn -> Marsad.Metrics.prune_old(48) end)
+          Task.start(fn -> Marsad.Metrics.rollup_and_prune() end)
         end
 
       _ ->
@@ -2850,40 +2852,10 @@ defmodule MarsadWeb.DesktopLive do
     end
   end
 
-  defp fresh_docker_state(server_id) do
-    %{
-      server_id: server_id,
-      data: nil,
-      list_ref: nil,
-      filter: "",
-      status: "all",
-      sort: "name",
-      tab: "containers",
-      logs: nil,
-      logs_ref: nil,
-      stats: nil,
-      stats_ref: nil,
-      inspect: nil,
-      inspect_ref: nil,
-      busy: nil,
-      action_ref: nil,
-      images: nil,
-      images_ref: nil,
-      stacks: nil,
-      stacks_ref: nil,
-      expanded_stack: nil,
-      stack_services: nil,
-      audit: []
-    }
-  end
+  defp fresh_docker_state(server_id), do: DockerPanel.fresh_state(server_id)
 
   defp load_docker(socket, server_id) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:docker_list, ref, server_id, Services.docker_containers(server_id)})
-    end)
+    ref = DockerPanel.spawn_list(self(), server_id)
 
     assign(socket, :docker, %{
       fresh_docker_state(server_id)
@@ -2896,12 +2868,7 @@ defmodule MarsadWeb.DesktopLive do
   defp reload_docker_list(socket) do
     case socket.assigns.docker do
       %{server_id: sid} = d ->
-        ref = make_ref()
-        lv = self()
-
-        Task.start(fn ->
-          send(lv, {:docker_list, ref, sid, Services.docker_containers(sid)})
-        end)
+        ref = DockerPanel.spawn_list(self(), sid)
 
         assign(socket, :docker, %{d | data: nil, list_ref: ref})
 
@@ -2920,78 +2887,40 @@ defmodule MarsadWeb.DesktopLive do
     end
   end
 
-  defp logs_opts(%{logs: %{tail: tail, timestamps: timestamps}}),
-    do: [tail: tail, timestamps: timestamps]
+  defp logs_opts(state), do: Logs.logs_opts(state)
 
-  defp logs_opts(_), do: [tail: 200, timestamps: false]
+  defp parse_log_tail(tail), do: Logs.parse_log_tail(tail)
 
-  defp parse_log_tail(tail) do
-    case Integer.parse(to_string(tail)) do
-      {n, ""} when n in [50, 100, 200, 500, 1000] -> {:ok, n}
-      _ -> {:ok, 200}
-    end
-  end
+  defp stack_config(state, name), do: DockerPanel.stack_config(state, name)
 
-  defp stack_config(%{stacks: {:ok, projects}}, name) do
-    case Enum.find(projects, &(&1.name == name)) do
-      %{config: ""} -> nil
-      %{config: config} -> config
-      _ -> nil
-    end
-  end
+  defp valid_docker_status(s), do: DockerPanel.valid_status(s)
 
-  defp stack_config(_, _), do: nil
-
-  defp valid_docker_status(s) when s in ~w(all running exited), do: s
-  defp valid_docker_status(_), do: "all"
-
-  defp valid_docker_sort(s) when s in ~w(name state image), do: s
-  defp valid_docker_sort(_), do: "name"
+  defp valid_docker_sort(s), do: DockerPanel.valid_sort(s)
 
   defp docker_window_open?(socket) do
     Enum.any?(socket.assigns.windows, &(&1.app == "docker"))
   end
 
   defp fetch_docker_logs(socket, sid, name, opts) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:docker_logs_done, ref, sid, name, opts, Services.docker_logs(sid, name, opts)})
-    end)
+    ref = DockerPanel.spawn_logs(self(), sid, name, opts)
 
     assign(socket, :docker, %{socket.assigns.docker | logs: :loading, logs_ref: ref})
   end
 
   defp fetch_docker_stats(socket, sid) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:docker_stats_done, ref, sid, Services.docker_stats(sid)})
-    end)
+    ref = DockerPanel.spawn_stats(self(), sid)
 
     assign_docker(socket, fn d -> %{d | stats_ref: ref} end)
   end
 
   defp fetch_docker_images(socket, sid) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:docker_images_done, ref, sid, Services.docker_images(sid)})
-    end)
+    ref = DockerPanel.spawn_images(self(), sid)
 
     assign(socket, :docker, %{socket.assigns.docker | images: :loading, images_ref: ref})
   end
 
   defp fetch_docker_stacks(socket, sid) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:docker_stacks_done, ref, sid, Services.compose_projects(sid)})
-    end)
+    ref = DockerPanel.spawn_stacks(self(), sid)
 
     assign(socket, :docker, %{socket.assigns.docker | stacks: :loading, stacks_ref: ref})
   end
@@ -3012,65 +2941,12 @@ defmodule MarsadWeb.DesktopLive do
     end
   end
 
-  defp fresh_systemd_state(server_id) do
-    %{
-      server_id: server_id,
-      data: nil,
-      data_ref: nil,
-      filter: "",
-      state: "all",
-      sort: "name",
-      unit_type: "service",
-      logs: nil,
-      logs_ref: nil,
-      log_tail: 200,
-      log_priority: nil,
-      detail: nil,
-      detail_ref: nil,
-      unit_preview: nil,
-      preview_ref: nil,
-      busy: nil,
-      action_ref: nil,
-      last_refreshed_at: nil,
-      auto_refresh: false,
-      create: nil,
-      create_ref: nil
-    }
-  end
+  defp fresh_systemd_state(server_id), do: SystemdPanel.fresh_state(server_id)
 
-  defp systemd_unit_template(name) do
-    desc =
-      name
-      |> String.replace(~r/\.(service|timer|socket|target)$/, "")
-      |> String.replace("-", " ")
-      |> String.trim()
-
-    desc = if desc == "", do: "My Service", else: desc
-
-    """
-    [Unit]
-    Description=#{desc}
-    After=network.target
-
-    [Service]
-    Type=simple
-    ExecStart=/usr/bin/env #{desc}
-    Restart=always
-    RestartSec=5
-
-    [Install]
-    WantedBy=multi-user.target
-    """
-    |> String.trim_leading()
-  end
+  defp systemd_unit_template(name), do: SystemdPanel.unit_template(name)
 
   defp load_systemd(socket, server_id) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:systemd_loaded, ref, server_id, "service", Services.systemd_units(server_id)})
-    end)
+    ref = SystemdPanel.spawn_units(self(), server_id, "service")
 
     assign(socket, :systemd, %{fresh_systemd_state(server_id) | data_ref: ref})
   end
@@ -3079,13 +2955,8 @@ defmodule MarsadWeb.DesktopLive do
   defp reload_systemd_list(socket) do
     case socket.assigns.systemd do
       %{server_id: sid, unit_type: type} = s ->
-        type = if type in ~w(service timer socket), do: type, else: "service"
-        ref = make_ref()
-        lv = self()
-
-        Task.start(fn ->
-          send(lv, {:systemd_loaded, ref, sid, type, Services.systemd_units(sid, type)})
-        end)
+        type = SystemdPanel.valid_unit_type(type)
+        ref = SystemdPanel.spawn_units(self(), sid, type)
 
         assign(socket, :systemd, %{s | unit_type: type, data_ref: ref})
 
@@ -3104,40 +2975,12 @@ defmodule MarsadWeb.DesktopLive do
     end
   end
 
-  defp parse_systemd_sid(id) do
-    case Integer.parse(to_string(id)) do
-      {n, ""} when n > 0 -> {:ok, n}
-      _ -> :error
-    end
-  end
+  defp parse_systemd_sid(id), do: SystemdPanel.parse_sid(id)
 
-  defp systemd_log_opts(s, overrides \\ []) do
-    tail = Keyword.get(overrides, :tail, Map.get(s, :log_tail, 200))
-
-    tail =
-      case Integer.parse(to_string(tail)) do
-        {n, ""} when n in [50, 100, 200, 500, 1000] -> n
-        _ -> 200
-      end
-
-    priority = Keyword.get(overrides, :priority, Map.get(s, :log_priority))
-
-    priority =
-      if priority in ~w(emerg alert crit err warning notice info debug), do: priority, else: nil
-
-    [tail: tail, priority: priority]
-  end
+  defp systemd_log_opts(s, overrides \\ []), do: SystemdPanel.log_opts(s, overrides)
 
   defp fetch_systemd_logs(socket, sid, name, opts) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(
-        lv,
-        {:systemd_logs_done, ref, sid, name, opts, Services.systemd_logs(sid, name, opts)}
-      )
-    end)
+    ref = SystemdPanel.spawn_logs(self(), sid, name, opts)
 
     assign(socket, :systemd, %{
       socket.assigns.systemd
@@ -3149,23 +2992,13 @@ defmodule MarsadWeb.DesktopLive do
   end
 
   defp fetch_systemd_detail(socket, sid, name) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:systemd_detail_done, ref, sid, name, Services.systemd_status(sid, name)})
-    end)
+    ref = SystemdPanel.spawn_detail(self(), sid, name)
 
     assign(socket, :systemd, %{socket.assigns.systemd | detail: :loading, detail_ref: ref})
   end
 
   defp fetch_systemd_unit(socket, sid, name) do
-    ref = make_ref()
-    lv = self()
-
-    Task.start(fn ->
-      send(lv, {:systemd_unit_done, ref, sid, name, Services.systemd_unit_file(sid, name)})
-    end)
+    ref = SystemdPanel.spawn_unit(self(), sid, name)
 
     assign(socket, :systemd, %{
       socket.assigns.systemd
@@ -3359,8 +3192,7 @@ defmodule MarsadWeb.DesktopLive do
 
   defp code_language(path), do: Marsad.Files.code_language(path)
 
-  defp terminal_window_id(%{assigns: %{active_server_id: nil}}), do: "terminal"
-  defp terminal_window_id(%{assigns: %{active_server_id: id}}), do: "terminal-#{id}"
+  defp terminal_window_id(socket), do: Windows.terminal_window_id(socket)
 
   defp open_app(socket, "terminal") do
     open_window(socket, terminal_window_id(socket), "terminal", socket.assigns.active_server_id)
@@ -3394,105 +3226,20 @@ defmodule MarsadWeb.DesktopLive do
   end
 
   defp palette_results(query, apps, servers, snippets) do
-    pages = [
-      %{
-        kind: "page",
-        id: "/overview",
-        title: "Fleet Overview",
-        subtitle: "Open the status dashboard",
-        icon: "hero-chart-bar"
-      },
-      %{
-        kind: "page",
-        id: "/activity",
-        title: "Activity Timeline",
-        subtitle: "Browse the audit log",
-        icon: "hero-clock"
-      },
-      %{
-        kind: "page",
-        id: "/snippets",
-        title: "Runbooks",
-        subtitle: "Saved commands & multi-run",
-        icon: "hero-command-line"
-      }
-    ]
-
-    items =
-      Enum.map(apps, fn app ->
-        %{kind: "app", id: app.id, title: app.name, subtitle: "Open #{app.desc}", icon: app.icon}
-      end) ++
-        Enum.map(servers, fn s ->
-          %{
-            kind: "server",
-            id: to_string(s.id),
-            title: s.name,
-            subtitle: "Open terminal on #{s.host}",
-            icon: "hero-server"
-          }
-        end) ++
-        pages ++
-        Enum.map(snippets, fn snippet ->
-          %{
-            kind: "snippet",
-            id: to_string(snippet.id),
-            title: snippet.name,
-            subtitle: "Runbook · #{snippet.category}",
-            icon: "hero-play"
-          }
-        end)
-
-    term = String.downcase(String.trim(query))
-
-    items
-    |> Enum.filter(fn item ->
-      term == "" or String.contains?(String.downcase(item.title), term) or
-        String.contains?(String.downcase(item.subtitle), term)
-    end)
-    |> Enum.take(20)
+    Windows.palette_results(query, apps, servers, snippets)
   end
 
-  defp find_window(socket, wid) do
-    Enum.find(socket.assigns.windows, &(&1.id == wid))
-  end
+  defp find_window(socket, wid), do: Windows.find_window(socket, wid)
 
-  defp open_window(socket, id, app, server_id) do
-    if Enum.any?(socket.assigns.windows, &(&1.id == id)) do
-      focus(socket, id)
-    else
-      window = %{id: id, app: app, server_id: server_id}
+  defp open_window(socket, id, app, server_id),
+    do: Windows.open_window(socket, id, app, server_id)
 
-      socket
-      |> assign(:windows, socket.assigns.windows ++ [window])
-      |> assign(:focused_id, id)
-    end
-  end
+  defp focus(socket, id), do: Windows.focus(socket, id)
 
-  defp focus(socket, id) do
-    if Enum.any?(socket.assigns.windows, &(&1.id == id)) do
-      assign(socket, :focused_id, id)
-    else
-      socket
-    end
-  end
+  defp focused_fallback(windows, current, closed_id),
+    do: Windows.focused_fallback(windows, current, closed_id)
 
-  defp focused_fallback(windows, current, closed_id) do
-    if current == closed_id do
-      case List.last(windows) do
-        nil -> nil
-        w -> w.id
-      end
-    else
-      current
-    end
-  end
-
-  defp server_for(nil, _assigns), do: nil
-
-  defp server_for(window, assigns) do
-    sid = (window && window.server_id) || assigns.active_server_id
-    if sid, do: Enum.find(assigns.servers, &(&1.id == sid)), else: nil
-  end
+  defp server_for(window, assigns), do: Windows.server_for(window, assigns)
 
   # Toolbar Clear: wipes the local screen. Server windows get no synthetic
   # prompt — the remote shell owns its prompt; demo windows do.
@@ -4072,33 +3819,11 @@ defmodule MarsadWeb.DesktopLive do
     """
   end
 
-  defp window_title(%{app: "terminal", server_id: nil}, _servers), do: "Terminal"
+  defp window_title(window, servers), do: Windows.window_title(window, servers)
 
-  defp window_title(%{app: "terminal", server_id: sid}, servers) do
-    case Enum.find(servers, &(&1.id == sid)) do
-      nil -> "Terminal"
-      s -> "Terminal — #{s.name}"
-    end
-  end
+  defp window_icon(window), do: Windows.window_icon(window)
 
-  defp window_title(%{app: "servers"}, _), do: "Servers"
-  defp window_title(%{app: "settings"}, _), do: "Settings"
-  defp window_title(%{app: "docker"}, _), do: "Docker"
-  defp window_title(%{app: "systemd"}, _), do: "Systemd"
-  defp window_title(%{app: "nginx"}, _), do: "Nginx"
-  defp window_title(%{app: app}, _), do: String.capitalize(app)
-
-  defp window_icon(%{app: "terminal"}), do: "hero-command-line"
-  defp window_icon(%{app: "servers"}), do: "hero-server-stack"
-  defp window_icon(%{app: "files"}), do: "hero-folder"
-  defp window_icon(%{app: "monitor"}), do: "hero-chart-bar"
-  defp window_icon(%{app: "docker"}), do: "hero-cube"
-  defp window_icon(%{app: "systemd"}), do: "hero-adjustments-horizontal"
-  defp window_icon(%{app: "nginx"}), do: "hero-globe-alt"
-  defp window_icon(%{app: "settings"}), do: "hero-cog-6-tooth"
-  defp window_icon(_), do: "hero-window"
-
-  defp running?(windows, app), do: Enum.any?(windows, &(&1.app == app))
+  defp running?(windows, app), do: Windows.running?(windows, app)
 
   attr :servers, :list, required: true
   attr :active_server_id, :any, required: true
@@ -4153,23 +3878,11 @@ defmodule MarsadWeb.DesktopLive do
     """
   end
 
-  defp terminal_server(%{server_id: nil}, _servers), do: nil
-  defp terminal_server(%{server_id: sid}, servers), do: Enum.find(servers, &(&1.id == sid))
+  defp terminal_server(window, servers), do: Windows.terminal_server(window, servers)
 
-  defp active_peer(servers, id) do
-    case Enum.find(servers, &(&1.id == id)) do
-      nil -> "demo"
-      s -> "#{s.username}@#{s.host}"
-    end
-  end
+  defp active_peer(servers, id), do: Windows.active_peer(servers, id)
 
-  defp status_style("online"),
-    do: {"bg-emerald-500", "st-online", "Online", true}
-
-  defp status_style("offline"),
-    do: {"bg-red-500", "st-offline", "Offline", false}
-
-  defp status_style(_), do: {"bg-base-content/30", "text-base-content/50", "Unknown", false}
+  defp status_style(status), do: Windows.status_style(status)
 
   attr :appearance, :map, required: true
   attr :password_form, :any, required: false, default: nil
@@ -4913,7 +4626,12 @@ defmodule MarsadWeb.DesktopLive do
         </span>
         <div>
           <h3 class="font-bold leading-tight">Servers</h3>
-          <p class="text-[11px] text-base-content/60">{length(@servers)} hosts · SSH fleet</p>
+          <p id="servers-summary" class="mt-0.5 font-mono text-[11px] text-base-content/60">
+            <span id="servers-online-count">{Enum.count(@servers, &(&1.status == "online"))}</span>
+            online ·
+            <span id="servers-offline-count">{Enum.count(@servers, &(&1.status == "offline"))}</span>
+            offline · {length(@servers)} hosts
+          </p>
         </div>
         <button
           id="new-server"
@@ -4924,7 +4642,11 @@ defmodule MarsadWeb.DesktopLive do
         </button>
       </div>
 
-      <div :if={@show_form} class="marsad-glass mb-4 rounded-2xl p-4 shadow-xl">
+      <div
+        :if={@show_form}
+        id="server-form-wrap"
+        class="mb-4 rounded-box border border-base-content/15 bg-base-100 p-3"
+      >
         <p class="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-base-content/60">
           <.icon name="hero-key" class="size-3.5" />
           {if @editing, do: "Edit server", else: "New server"}
@@ -4956,6 +4678,9 @@ defmodule MarsadWeb.DesktopLive do
               autocomplete="off"
             />
           </div>
+          <p id="server-secret-hint" class="text-[11px] leading-snug text-base-content/50">
+            Password, private key PEM, or key path. When editing, leave blank to keep the current secret.
+          </p>
           <div class="flex gap-2 pt-1">
             <button type="submit" class="btn btn-sm acc-bg border-0">Save</button>
             <button
@@ -4970,7 +4695,7 @@ defmodule MarsadWeb.DesktopLive do
       </div>
 
       <div id="servers-list" class="space-y-2.5">
-        <div class="hidden rounded-2xl border border-dashed border-base-content/25 p-8 text-center text-sm text-base-content/60 only:block">
+        <div class="hidden rounded-box border border-dashed border-base-content/25 p-8 text-center text-sm text-base-content/60 only:block">
           <.icon name="hero-server" class="mx-auto size-8 opacity-50" />
           <p class="mt-2 font-medium">No servers yet</p>
           <p class="text-xs">Add your first VPS to start managing it over SSH.</p>
@@ -4979,8 +4704,8 @@ defmodule MarsadWeb.DesktopLive do
           :for={s <- @servers}
           id={"server-row-#{s.id}"}
           class={[
-            "group rounded-2xl border p-3.5 transition-all duration-150 hover:shadow-lg",
-            (@active_server_id == s.id && "acc-border acc-glow border bg-base-content/[0.04]") ||
+            "rounded-box border p-3",
+            (@active_server_id == s.id && "acc-border border bg-base-content/[0.04]") ||
               "border-base-content/10 bg-base-content/[0.03] hover:border-base-content/20 hover:bg-base-content/[0.06]"
           ]}
         >

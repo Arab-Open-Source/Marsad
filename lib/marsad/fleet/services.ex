@@ -441,7 +441,6 @@ defmodule Marsad.Fleet.Services do
 
   @systemd_types ~w(service timer socket)
   @systemd_actions ~w(start stop restart reload enable disable mask unmask reset-failed)
-  @systemd_log_tails [50, 100, 200, 500, 1000]
   @systemd_log_priorities ~w(emerg alert crit err warning notice info debug)
 
   @doc "Unit types offered by the UI."
@@ -450,8 +449,8 @@ defmodule Marsad.Fleet.Services do
   @doc "Supported unit actions (unknown actions are rejected, never crash)."
   def systemd_actions, do: @systemd_actions
 
-  @doc "Journal tail sizes offered by the UI."
-  def systemd_log_tails, do: @systemd_log_tails
+  @doc "Journal tail sizes offered by the UI (same canonical list as container logs)."
+  def systemd_log_tails, do: @log_tails
 
   @doc "Journal priority levels offered by the UI."
   def systemd_log_priorities, do: @systemd_log_priorities
@@ -588,7 +587,7 @@ defmodule Marsad.Fleet.Services do
   @spec systemd_logs(pos_integer(), binary(), keyword()) :: {:ok, binary()} | {:error, term()}
   def systemd_logs(server_id, unit, opts) do
     tail = Keyword.get(opts, :tail, 200)
-    tail = if tail in @systemd_log_tails, do: tail, else: 200
+    tail = if tail in @log_tails, do: tail, else: 200
 
     priority = Keyword.get(opts, :priority)
     priority = if priority in @systemd_log_priorities, do: priority, else: nil
@@ -718,6 +717,14 @@ defmodule Marsad.Fleet.Services do
     out
     |> String.split("\n", trim: true)
     |> Enum.flat_map(fn line ->
+      # Failed units are prefixed with a "●" bullet by systemctl; drop it so
+      # the bullet is not mistaken for the unit name.
+      line =
+        line
+        |> String.trim_leading()
+        |> String.replace_prefix("●", "")
+        |> String.trim_leading()
+
       case String.split(line, ~r/\s+/, parts: 5, trim: true) do
         [unit, load, active, sub, desc] ->
           [%{unit: unit, load: load, active: active, sub: sub, description: String.trim(desc)}]
