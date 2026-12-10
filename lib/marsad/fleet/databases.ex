@@ -1,7 +1,7 @@
 defmodule Marsad.Fleet.Databases do
   @moduledoc """
   Database engine discovery and light operational controls (PostgreSQL,
-  MySQL, MariaDB) over the existing SSH session.
+  MySQL, MariaDB, SQLite) over the existing SSH session.
 
   Design choices worth knowing before changing anything:
 
@@ -14,6 +14,12 @@ defmodule Marsad.Fleet.Databases do
       `docker exec`; their credentials are read from the container's own
       environment (`POSTGRES_USER`/`POSTGRES_PASSWORD`,
       `MYSQL_ROOT_PASSWORD`) inside the container and never cross the wire.
+    * **SQLite is a file engine.** There is no service to control and no
+      connection count to report: discovery finds database files under the
+      usual roots (`/var/lib`, `/srv`, `/opt`, `/var/www`, homes) and the
+      sizes come from `find -printf`. Browsing opens the file with the
+      `sqlite3` CLI in `-readonly` mode; without the CLI the files are
+      still listed with their sizes, plus a `detail_error`.
     * **Discovery and queries are read-only.** Nothing here creates,
       drops or migrates databases. The only writes are service
       start/stop/restart and terminating *idle* sessions, both audited
@@ -52,7 +58,8 @@ defmodule Marsad.Fleet.Databases do
   (`:running | :stopped | :unknown`), `:port`, `:unit`, `:source`
   (`:host | :docker`), `:container` (Docker container name or `nil`),
   `:databases`, `:total_connections`, `:detail_error` and `:clusters`
-  (PostgreSQL only).
+  (PostgreSQL only). For SQLite (a file engine on the host) each
+  "database" is a file path with its size on disk and `connections: nil`.
   """
   def overview(server_id) do
     case Fleet.exec(server_id, detection_command()) do
@@ -137,6 +144,245 @@ defmodule Marsad.Fleet.Databases do
   end
 
   def terminate_idle(_server_id, _kind, _container), do: {:error, :invalid_kind}
+
+  @doc """
+  Lists the tables of one database on an engine, largest first. Each row
+  is `%{schema:, name:, size_bytes:, row_estimate:}` (`row_estimate` is
+  `nil` when the engine has never analyzed the table). Read-only.
+
+  `container` selects a Docker engine (queries run via `docker exec`);
+  `nil` targets the host engine. The database name is validated before
+  it reaches a shell command; PostgreSQL passes it as the psql `-d`
+  selector, MySQL/MariaDB as a quoted SQL literal after validation.
+  For SQLite, `database` is the absolute file path (validated as such,
+  host only — a container argument is rejected) and the schema of every
+  table is `"main"`; per-table sizes are not reported (`nil`), unlike
+  the file size shown in the overview.
+  """
+  @spec tables(pos_integer(), atom(), String.t(), String.t() | nil) ::
+          {:ok, [map()]} | {:error, atom() | String.t()}
+  def tables(server_id, kind, database, container \\ nil)
+
+  def tables(server_id, :postgres, database, container) do
+    with :ok <- valid_identifier(database, :invalid_database),
+         :ok <- valid_container(container) do
+      sql =
+        "SELECT 'tbl|' || n.nspname || '|' || c.relname || '|' || " <>
+          "pg_total_relation_size(c.oid) || '|' || COALESCE(c.reltuples::bigint, -1) " <>
+          "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " <>
+          "WHERE c.relkind IN ('r', 'p') " <>
+          "AND n.nspname NOT IN ('pg_catalog', 'information_schema') " <>
+          "ORDER BY pg_total_relation_size(c.oid) DESC;"
+
+      command = pg_command_for(container, database, sql)
+
+      case run_query(server_id, command) do
+        {:ok, out} -> {:ok, parse_tables(out)}
+        {:error, _} = error -> error
+      end
+    end
+  end
+
+  def tables(server_id, kind, database, container) when kind in [:mysql, :mariadb] do
+    with :ok <- valid_identifier(database, :invalid_database),
+         :ok <- valid_container(container) do
+      sql =
+        "SELECT CONCAT('tbl|', TABLE_SCHEMA, '|', TABLE_NAME, '|', " <>
+          "(DATA_LENGTH + INDEX_LENGTH), '|', IFNULL(TABLE_ROWS, -1)) " <>
+          "FROM information_schema.TABLES " <>
+          "WHERE TABLE_SCHEMA = '" <>
+          database <>
+          "' AND TABLE_TYPE = 'BASE TABLE' " <>
+          "ORDER BY (DATA_LENGTH + INDEX_LENGTH) DESC;"
+
+      case run_query(server_id, mysql_command_for(container, database, sql)) do
+        {:ok, out} -> {:ok, parse_tables(out)}
+        {:error, _} = error -> error
+      end
+    end
+  end
+
+  def tables(server_id, :sqlite, database, container) do
+    with :ok <- valid_sqlite_path(database),
+         :ok <- valid_sqlite_container(container) do
+      sql =
+        "SELECT 'tbl|main|' || name || '||-1' FROM sqlite_master " <>
+          "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;"
+
+      case run_query(server_id, sqlite_command(database, sql)) do
+        {:ok, out} -> {:ok, parse_tables(out)}
+        {:error, _} = error -> error
+      end
+    end
+  end
+
+  def tables(_server_id, _kind, _database, _container), do: {:error, :invalid_kind}
+
+  @doc """
+  Describes one table: its columns (`%{name:, type:, nullable:,
+  default:}`, plus `key:` on MySQL/MariaDB) and its indexes
+  (`%{name:, unique:, primary:, columns:}`). Read-only.
+
+  For PostgreSQL, `schema` defaults to `"public"` when `nil`/`""`.
+  For MySQL/MariaDB there is a single schema per database, so
+  `database` is used and `schema` is ignored. `container` selects a
+  Docker engine; `nil` targets the host engine.
+  """
+  @spec describe_table(
+          pos_integer(),
+          atom(),
+          String.t(),
+          String.t() | nil,
+          String.t(),
+          String.t() | nil
+        ) ::
+          {:ok, %{columns: [map()], indexes: [map()]}} | {:error, atom() | String.t()}
+  def describe_table(server_id, kind, database, schema, table, container \\ nil)
+
+  def describe_table(server_id, :postgres, database, schema, table, container) do
+    schema = if schema in [nil, ""], do: "public", else: schema
+
+    with :ok <- valid_identifier(database, :invalid_database),
+         :ok <- valid_identifier(schema, :invalid_schema),
+         :ok <- valid_identifier(table, :invalid_table),
+         :ok <- valid_container(container) do
+      describe_postgres_table(server_id, database, schema, table, container)
+    end
+  end
+
+  def describe_table(server_id, kind, database, _schema, table, container)
+      when kind in [:mysql, :mariadb] do
+    with :ok <- valid_identifier(database, :invalid_database),
+         :ok <- valid_identifier(table, :invalid_table),
+         :ok <- valid_container(container) do
+      describe_mysql_table(server_id, database, table, container)
+    end
+  end
+
+  def describe_table(server_id, :sqlite, database, _schema, table, container) do
+    with :ok <- valid_sqlite_path(database),
+         :ok <- valid_identifier(table, :invalid_table),
+         :ok <- valid_sqlite_container(container) do
+      describe_sqlite_table(server_id, database, table)
+    end
+  end
+
+  def describe_table(_server_id, _kind, _database, _schema, _table, _container),
+    do: {:error, :invalid_kind}
+
+  # `schema`/`table` reach the SQL as literals only after
+  # `valid_identifier/2` has rejected quotes and separators, so plain
+  # interpolation into the single-quoted literal is safe here.
+  defp describe_postgres_table(server_id, database, schema, table, container) do
+    columns_sql =
+      "SELECT 'col|' || a.attname || '|' || format_type(a.atttypid, a.atttypmod) || '|' || " <>
+        "(CASE WHEN a.attnotnull THEN 'no' ELSE 'yes' END) || '|' || " <>
+        "COALESCE(pg_get_expr(ad.adbin, ad.adrelid), '') " <>
+        "FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid " <>
+        "JOIN pg_namespace n ON n.oid = c.relnamespace " <>
+        "LEFT JOIN pg_attrdef ad ON ad.adrelid = c.oid AND ad.adnum = a.attnum " <>
+        "WHERE n.nspname = '" <>
+        schema <>
+        "' AND c.relname = '" <>
+        table <>
+        "' AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum;"
+
+    indexes_sql =
+      "SELECT 'idx|' || i.relname || '|' || (CASE WHEN ix.indisunique THEN '1' ELSE '0' END) || '|' || " <>
+        "(CASE WHEN ix.indisprimary THEN '1' ELSE '0' END) || '|' || " <>
+        "(SELECT string_agg(a.attname, ', ' ORDER BY k.ord) " <>
+        "FROM unnest(string_to_array(btrim(ix.indkey::text), ' ')::int[]) WITH ORDINALITY AS k(attnum, ord) " <>
+        "JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = k.attnum) " <>
+        "FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid " <>
+        "JOIN pg_class t ON t.oid = ix.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace " <>
+        "WHERE n.nspname = '" <>
+        schema <>
+        "' AND t.relname = '" <>
+        table <>
+        "' ORDER BY i.relname;"
+
+    with {:ok, col_out} <-
+           run_query(server_id, pg_command_for(container, database, columns_sql)),
+         {:ok, idx_out} <- run_query(server_id, pg_command_for(container, database, indexes_sql)) do
+      {:ok, %{columns: parse_pg_columns(col_out), indexes: parse_pg_indexes(idx_out)}}
+    end
+  end
+
+  defp describe_mysql_table(server_id, database, table, container) do
+    columns_sql =
+      "SELECT CONCAT('col|', COLUMN_NAME, '|', COLUMN_TYPE, '|', " <>
+        "IF(IS_NULLABLE = 'YES', 'yes', 'no'), '|', IFNULL(COLUMN_KEY, ''), '|', " <>
+        "IFNULL(COLUMN_DEFAULT, '')) " <>
+        "FROM information_schema.COLUMNS " <>
+        "WHERE TABLE_SCHEMA = '" <>
+        database <>
+        "' AND TABLE_NAME = '" <>
+        table <>
+        "' ORDER BY ORDINAL_POSITION;"
+
+    indexes_sql =
+      "SELECT CONCAT('idx|', INDEX_NAME, '|', IF(NON_UNIQUE = 0, '1', '0'), '|', " <>
+        "IF(INDEX_NAME = 'PRIMARY', '1', '0'), '|', " <>
+        "GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ', ')) " <>
+        "FROM information_schema.STATISTICS " <>
+        "WHERE TABLE_SCHEMA = '" <>
+        database <>
+        "' AND TABLE_NAME = '" <>
+        table <>
+        "' GROUP BY INDEX_NAME, NON_UNIQUE ORDER BY INDEX_NAME;"
+
+    with {:ok, col_out} <-
+           run_query(server_id, mysql_command_for(container, database, columns_sql)),
+         {:ok, idx_out} <-
+           run_query(server_id, mysql_command_for(container, database, indexes_sql)) do
+      {:ok, %{columns: parse_mysql_columns(col_out), indexes: parse_mysql_indexes(idx_out)}}
+    end
+  end
+
+  # SQLite has no information_schema: `pragma_table_info/1` and
+  # `pragma_index_list/1` are the table-valued equivalents. Index
+  # columns need one `pragma_index_info/1` round trip per index — the
+  # index names come from the database itself, so they reach the SQL
+  # only through `sql_literal/1` (quote-doubling), never raw.
+  defp describe_sqlite_table(server_id, path, table) do
+    literal = sql_literal(table)
+
+    columns_sql =
+      "SELECT 'col|' || name || '|' || type || '|' || " <>
+        "CASE WHEN \"notnull\" THEN 'no' ELSE 'yes' END || '|' || " <>
+        "CASE WHEN pk > 0 THEN 'PK' ELSE '' END || '|' || IFNULL(dflt_value, '') " <>
+        "FROM pragma_table_info(" <> literal <> ") ORDER BY cid;"
+
+    indexes_sql =
+      "SELECT seq || '|' || name || '|' || \"unique\" || '|' || origin || '|' || partial " <>
+        "FROM pragma_index_list(" <> literal <> ");"
+
+    with {:ok, col_out} <- run_query(server_id, sqlite_command(path, columns_sql)),
+         {:ok, idx_out} <- run_query(server_id, sqlite_command(path, indexes_sql)),
+         {:ok, indexes} <-
+           fill_sqlite_index_columns(server_id, path, parse_sqlite_index_list(idx_out)) do
+      {:ok, %{columns: parse_mysql_columns(col_out), indexes: indexes}}
+    end
+  end
+
+  defp fill_sqlite_index_columns(_server_id, _path, []), do: {:ok, []}
+
+  defp fill_sqlite_index_columns(server_id, path, [index | rest]) do
+    sql =
+      "SELECT 'col|' || name FROM pragma_index_info(" <>
+        sql_literal(index.name) <> ") ORDER BY seqno;"
+
+    case run_query(server_id, sqlite_command(path, sql)) do
+      {:ok, out} ->
+        case fill_sqlite_index_columns(server_id, path, rest) do
+          {:ok, indexes} -> {:ok, [%{index | columns: parse_col_lines(out)} | indexes]}
+          {:error, _} = error -> error
+        end
+
+      {:error, _} = error ->
+        error
+    end
+  end
 
   defp terminate_idle_postgres(server_id, container) do
     sql =
@@ -240,6 +486,210 @@ defmodule Marsad.Fleet.Databases do
       mysql: find_version(lines, ~r/^\s*mysql\s+Ver\s+([0-9][0-9A-Za-z._]*)/i),
       mariadb: find_version(lines, ~r/^\s*mariadb\s+Ver\s+([0-9][0-9A-Za-z._]*)/i)
     }
+  end
+
+  @doc """
+  Parses `tbl|<schema>|<name>|<size_bytes>|<row_estimate>` rows (shared
+  by the PostgreSQL and MySQL table listings). A negative estimate
+  (never analyzed) becomes `nil`.
+  """
+  def parse_tables(out) when is_binary(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case String.split(line, "|") do
+        ["tbl", schema, name, size, rows] ->
+          %{
+            schema: schema,
+            name: name,
+            size_bytes: parse_int(size),
+            row_estimate: normalize_estimate(parse_int(rows))
+          }
+
+        _ ->
+          nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc """
+  Parses PostgreSQL `col|<name>|<type>|<yes|no>|<default>` rows. The
+  default is the rest of the line (it may contain `|`), and an empty
+  nullable flag answer means the column accepts NULLs.
+  """
+  def parse_pg_columns(out) when is_binary(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case String.split(line, "|", parts: 5) do
+        ["col", name, type, nullable, default] ->
+          %{
+            name: name,
+            type: type,
+            nullable: nullable == "yes",
+            default: empty_to_nil(default)
+          }
+
+        _ ->
+          nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc """
+  Parses PostgreSQL `idx|<name>|<unique 0/1>|<primary 0/1>|<columns>`
+  rows; the column list is comma-separated and kept in index order.
+  """
+  def parse_pg_indexes(out) when is_binary(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case String.split(line, "|", parts: 5) do
+        ["idx", name, unique, primary, columns] ->
+          %{
+            name: name,
+            unique: unique == "1",
+            primary: primary == "1",
+            columns: split_columns(columns)
+          }
+
+        _ ->
+          nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc """
+  Parses MySQL/MariaDB `col|<name>|<type>|<yes|no>|<key>|<default>`
+  rows. `key` is `PRI`/`UNI`/`MUL` or empty (becomes `nil`); the
+  default is the rest of the line and may contain `|`.
+  """
+  def parse_mysql_columns(out) when is_binary(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case String.split(line, "|", parts: 6) do
+        ["col", name, type, nullable, key, default] ->
+          %{
+            name: name,
+            type: type,
+            nullable: nullable == "yes",
+            key: empty_to_nil(key),
+            default: empty_to_nil(default)
+          }
+
+        _ ->
+          nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  @doc """
+  Parses MySQL/MariaDB `idx|...` rows — same wire format as the
+  PostgreSQL index rows, so it shares `parse_pg_indexes/1`.
+  """
+  def parse_mysql_indexes(out) when is_binary(out), do: parse_pg_indexes(out)
+
+  @doc """
+  Parses the SQLite section of the detection output: a `sqlite3
+  --version` banner line followed by `find -printf '%s|%p'` rows.
+  Returns database maps (`%{name: path, size_bytes:, connections: nil}`)
+  sorted by size descending; zero-sized files and garbage lines are
+  dropped (an empty file is not a database).
+  """
+  def parse_sqlite_files(out) when is_binary(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case String.split(line, "|", parts: 2) do
+        [size, path] ->
+          case parse_int(size) do
+            n when is_integer(n) and n > 0 and path != "" ->
+              %{name: path, size_bytes: n, connections: nil}
+
+            _ ->
+              nil
+          end
+
+        _ ->
+          nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.sort_by(& &1.size_bytes, :desc)
+  end
+
+  @doc """
+  Reads the version from a `sqlite3 --version` banner (`3.45.1 2024-…`)
+  in the SQLite detection section. `nil` when the CLI did not answer.
+  """
+  def parse_sqlite_version(out) when is_binary(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.find_value(fn line ->
+      case String.split(line) do
+        [version | _] ->
+          if Regex.match?(~r/\A\d+\.\d+/, version), do: version, else: nil
+
+        _ ->
+          nil
+      end
+    end)
+  end
+
+  @doc """
+  Parses SQLite `col|<name>|<type>|<yes|no>|<key>|<default>` rows —
+  the exact wire format `pragma_table_info/1` is projected into, which
+  matches the MySQL/MariaDB column rows, so it shares their parser.
+  """
+  def parse_sqlite_columns(out) when is_binary(out), do: parse_mysql_columns(out)
+
+  # `pragma_index_list/1` rows: seq|name|unique|origin|partial. The
+  # `pk` origin is the primary-key index (always unique); columns are
+  # filled in afterwards by `fill_sqlite_index_columns/3`.
+  defp parse_sqlite_index_list(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case String.split(line, "|") do
+        [_seq, name, unique, origin, _partial] ->
+          %{
+            name: name,
+            unique: unique == "1" or origin == "pk",
+            primary: origin == "pk",
+            columns: []
+          }
+
+        _ ->
+          nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp parse_col_lines(out) do
+    out
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.filter(&String.starts_with?(&1, "col|"))
+    |> Enum.map(&String.trim_leading(&1, "col|"))
   end
 
   @doc """
@@ -378,7 +828,10 @@ defmodule Marsad.Fleet.Databases do
   defp build_engines(server_id, detection_out) do
     {clusters_out, rest} = split_section(detection_out, "__VERSIONS__")
     {versions_out, active_out} = split_section(rest, "__ACTIVE__")
-    {active_out, docker_out} = split_section(active_out, "__DOCKER__")
+    # Split from the tail backwards so a missing marker never swallows
+    # the sections after it (e.g. no `__DOCKER__` but `__SQLITE__` present).
+    {before_sqlite, sqlite_out} = split_section(active_out, "__SQLITE__")
+    {active_out, docker_out} = split_section(before_sqlite, "__DOCKER__")
 
     clusters = parse_pg_lsclusters(clusters_out)
     versions = parse_engine_versions(versions_out)
@@ -404,7 +857,7 @@ defmodule Marsad.Fleet.Databases do
         family -> host_engines ++ [mysql_engine(server_id, family, active_lines)]
       end
 
-    host_engines ++ docker_engines(server_id, docker_out)
+    host_engines ++ docker_engines(server_id, docker_out) ++ sqlite_engines(sqlite_out)
   end
 
   defp postgres_engine(server_id, clusters, versions, pg_active) do
@@ -479,6 +932,42 @@ defmodule Marsad.Fleet.Databases do
 
       {:error, message} ->
         %{base | detail_error: message}
+    end
+  end
+
+  # SQLite on the host: one file engine whose "databases" are the files
+  # found during detection. No unit, no port, no connections — and no
+  # extra SSH round trip, since detection already enumerated them. When
+  # the `sqlite3` CLI is missing the banner is absent too, which is how
+  # the detail_error below is decided.
+  defp sqlite_engines(sqlite_out) do
+    case parse_sqlite_files(sqlite_out) do
+      [] ->
+        []
+
+      databases ->
+        version = parse_sqlite_version(sqlite_out)
+
+        [
+          %{
+            kind: :sqlite,
+            label: "SQLite",
+            version: version,
+            status: :unknown,
+            port: nil,
+            unit: nil,
+            source: :host,
+            container: nil,
+            databases: databases,
+            total_connections: nil,
+            detail_error:
+              if(version,
+                do: nil,
+                else: "sqlite3 CLI not found on this server — table/schema browsing unavailable."
+              ),
+            clusters: []
+          }
+        ]
     end
   end
 
@@ -654,7 +1143,11 @@ defmodule Marsad.Fleet.Databases do
       "psql --version 2>/dev/null; mysql --version 2>/dev/null; mariadb --version 2>/dev/null; " <>
       "echo __ACTIVE__; systemctl is-active mysql mariadb 2>/dev/null; " <>
       "systemctl is-active postgresql 2>/dev/null; echo __DOCKER__; " <>
-      "docker ps -a --format '{{json .}}' 2>/dev/null || echo __DOCKER_UNAVAILABLE__"
+      "docker ps -a --format '{{json .}}' 2>/dev/null || echo __DOCKER_UNAVAILABLE__; " <>
+      "echo __SQLITE__; sqlite3 --version 2>/dev/null; " <>
+      "find /var/lib /srv /opt /var/www /home /root -maxdepth 6 -type f " <>
+      "\\( -name '*.db' -o -name '*.sqlite' -o -name '*.sqlite3' \\) " <>
+      "-printf '%s|%p\\n' 2>/dev/null | head -50"
   end
 
   defp pg_command do
@@ -677,6 +1170,21 @@ defmodule Marsad.Fleet.Databases do
     "mysql --batch --skip-column-names -e #{Text.shell_quote(sql)} 2>&1"
   end
 
+  # Read-only against a database file: `-readonly` makes the CLI refuse
+  # writes (and refuse to create the file when the path is wrong, which
+  # would otherwise litter the server). The path is validated as an
+  # absolute `*.db|*.sqlite|*.sqlite3` path before this is built.
+  defp sqlite_command(path, sql) do
+    "sqlite3 -readonly -batch -noheader -separator '|' " <>
+      "#{Text.shell_quote(path)} #{Text.shell_quote(sql)} 2>&1"
+  end
+
+  # Same as `mysql_command/1` but with the database selected via a
+  # quoted `--database` argument, never inside the SQL.
+  defp mysql_command_db(database, sql) do
+    "mysql --batch --skip-column-names --database=#{Text.shell_quote(database)} -e #{Text.shell_quote(sql)} 2>&1"
+  end
+
   # Queries a PostgreSQL container in place: `docker exec` runs psql as
   # the postgres user; official images trust local connections, and when
   # a password is required it is read from the container's own
@@ -684,6 +1192,22 @@ defmodule Marsad.Fleet.Databases do
   defp docker_pg_command(container, sql) do
     inner =
       ~s|u="${POSTGRES_USER:-postgres}"; PGPASSWORD="${POSTGRES_PASSWORD:-}" psql -X -A -t -U "$u" -d postgres -c #{Text.shell_quote(sql)}|
+
+    "docker exec #{Text.shell_quote(container)} sh -c #{Text.shell_quote(inner)} 2>&1"
+  end
+
+  # Same as `pg_command/1` but connected to a specific database: the
+  # name travels as a quoted `-d` argument, never inside the SQL.
+  defp pg_command_db(database, sql) do
+    inner =
+      "psql -At -X -d #{Text.shell_quote(database)} -c #{Text.shell_quote(sql)}"
+
+    "su postgres -c #{Text.shell_quote(inner)} 2>&1"
+  end
+
+  defp docker_pg_command_db(container, database, sql) do
+    inner =
+      ~s|u="${POSTGRES_USER:-postgres}"; PGPASSWORD="${POSTGRES_PASSWORD:-}" psql -X -A -t -U "$u" -d #{Text.shell_quote(database)} -c #{Text.shell_quote(sql)}|
 
     "docker exec #{Text.shell_quote(container)} sh -c #{Text.shell_quote(inner)} 2>&1"
   end
@@ -698,8 +1222,25 @@ defmodule Marsad.Fleet.Databases do
     "docker exec #{Text.shell_quote(container)} sh -c #{Text.shell_quote(inner)} 2>&1"
   end
 
+  defp docker_mysql_command_db(container, database, sql) do
+    inner =
+      ~s|pw="${MYSQL_ROOT_PASSWORD:-${MARIADB_ROOT_PASSWORD:-}}"; if [ -n "$pw" ]; then mysql -uroot -p"$pw" -N --database=#{Text.shell_quote(database)} -e #{Text.shell_quote(sql)}; else mysql -uroot -N --database=#{Text.shell_quote(database)} -e #{Text.shell_quote(sql)}; fi|
+
+    "docker exec #{Text.shell_quote(container)} sh -c #{Text.shell_quote(inner)} 2>&1"
+  end
+
+  defp pg_command_for(nil, database, sql), do: pg_command_db(database, sql)
+
+  defp pg_command_for(container, database, sql),
+    do: docker_pg_command_db(container, database, sql)
+
   defp mysql_command_for(nil, sql), do: mysql_command(sql)
   defp mysql_command_for(container, sql), do: docker_mysql_command(container, sql)
+
+  defp mysql_command_for(nil, database, sql), do: mysql_command_db(database, sql)
+
+  defp mysql_command_for(container, database, sql),
+    do: docker_mysql_command_db(container, database, sql)
 
   defp run_query(server_id, command) do
     case Fleet.exec(server_id, command) do
@@ -721,6 +1262,30 @@ defmodule Marsad.Fleet.Databases do
   # Internals: small helpers
   # ---------------------------------------------------------------------------
 
+  defp valid_identifier(value, error) when is_binary(value) and byte_size(value) <= 200 do
+    case Services.validate_name(value) do
+      :ok -> :ok
+      {:error, _} -> {:error, error}
+    end
+  end
+
+  defp valid_identifier(_value, error), do: {:error, error}
+
+  defp normalize_estimate(n) when is_integer(n) and n >= 0, do: n
+  defp normalize_estimate(_), do: nil
+
+  defp empty_to_nil(""), do: nil
+  defp empty_to_nil(value), do: value
+
+  defp split_columns(""), do: []
+
+  defp split_columns(columns) do
+    columns
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
   defp valid_unit(unit) when is_binary(unit) and byte_size(unit) <= 200 do
     case Services.validate_name(unit) do
       :ok -> :ok
@@ -740,6 +1305,37 @@ defmodule Marsad.Fleet.Databases do
   end
 
   defp valid_container(_name), do: {:error, :invalid_container}
+
+  # SQLite databases are addressed by absolute file path, which the
+  # `Services.validate_name/1` character set rejects (`/` is not in it),
+  # so paths get their own strict shape: absolute, no empty or `..`
+  # segments, no shell/SQL metacharacters, known extension.
+  defp valid_sqlite_path(path) when is_binary(path) and byte_size(path) <= 500 do
+    cond do
+      String.contains?(path, "..") ->
+        {:error, :invalid_database}
+
+      not String.ends_with?(path, [".db", ".sqlite", ".sqlite3"]) ->
+        {:error, :invalid_database}
+
+      Regex.match?(~r{\A/[A-Za-z0-9_@:.+=,~-]+(?:/[A-Za-z0-9_@:.+=,~-]+)*\z}, path) ->
+        :ok
+
+      true ->
+        {:error, :invalid_database}
+    end
+  end
+
+  defp valid_sqlite_path(_path), do: {:error, :invalid_database}
+
+  # SQLite browsing is host-only: a container argument is never valid.
+  defp valid_sqlite_container(nil), do: :ok
+  defp valid_sqlite_container(_container), do: {:error, :invalid_container}
+
+  # Single-quoted SQL literal with quote-doubling — used for names that
+  # come back from the database itself (index names), which cannot be
+  # saved by identifier validation.
+  defp sql_literal(value), do: "'" <> String.replace(value, "'", "''") <> "'"
 
   defp split_section(out, marker) do
     case String.split(out, marker, parts: 2) do

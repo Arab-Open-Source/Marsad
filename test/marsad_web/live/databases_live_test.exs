@@ -40,6 +40,46 @@ defmodule MarsadWeb.DatabasesLiveTest do
   total|3
   """
 
+  @pg_tables """
+  tbl|public|users|52428800|1234
+  tbl|public|orders|1048576|-1
+  """
+
+  @pg_columns """
+  col|id|integer|no|nextval('users_id_seq'::regclass)
+  col|email|character varying(255)|no|
+  col|bio|text|yes|
+  """
+
+  @pg_indexes """
+  idx|users_pkey|1|1|id
+  idx|users_email_key|1|0|email
+  idx|users_bio_idx|0|0|bio
+  """
+
+  @sqlite_files """
+  3.45.1 2024-01-30 16:01:20 2b2f6d9e48a3da0e
+  52428800|/var/lib/myapp/data.db
+  """
+
+  @sqlite_tables """
+  tbl|main|users||-1
+  tbl|main|orders||-1
+  """
+
+  @sqlite_columns """
+  col|id|INTEGER|no|PK|
+  col|email|varchar(255)|no||
+  """
+
+  @sqlite_index_list """
+  0|users_pkey|1|pk|0
+  1|users_email_idx|0|c|0
+  """
+
+  @sqlite_index_id "col|id\n"
+  @sqlite_index_email "col|email\n"
+
   setup %{conn: conn} do
     {:ok, server} =
       Fleet.create_server(%{
@@ -185,6 +225,8 @@ defmodule MarsadWeb.DatabasesLiveTest do
 
     view |> render_click("db-action", %{"action" => "rm", "unit" => "mysql"})
     view |> render_click("db-terminate-idle", %{"kind" => "sqlite"})
+    view |> render_click("db-tables", %{"kind" => "sqlite", "database" => "appdb"})
+    view |> render_click("db-describe", %{"kind" => "postgres"})
 
     assert has_element?(view, "#db-engine-postgres-host")
     assert has_element?(view, "#db-engine-mysql-host")
@@ -219,5 +261,72 @@ defmodule MarsadWeb.DatabasesLiveTest do
     assert has_element?(view, "#db-docker-restart-postgres-pg-main")
     assert has_element?(view, "#db-docker-stop-postgres-pg-main")
     assert has_element?(view, "#db-terminate-postgres-pg-main")
+  end
+
+  test "browsing a database lists its tables and describes one", %{conn: conn, stub: stub} do
+    {:ok, view, _} = live(conn, ~p"/desktop")
+    open_databases(view, stub)
+
+    enqueue(stub, [exec_reply(@pg_tables)])
+    view |> element("#db-open-postgres-host-appdb") |> render_click()
+    wait_until(fn -> has_element?(view, "#db-table-postgres-host-appdb-users") end)
+
+    enqueue(stub, [exec_reply(@pg_columns), exec_reply(@pg_indexes)])
+    view |> element("#db-table-postgres-host-appdb-users") |> render_click()
+    wait_until(fn -> has_element?(view, "#db-schema-postgres-host-appdb-public-users") end)
+
+    html = render(view)
+    assert html =~ "character varying(255)"
+    assert html =~ "users_pkey"
+  end
+
+  test "a sqlite file engine renders and browses read-only", %{conn: conn, stub: stub} do
+    {:ok, view, _} = live(conn, ~p"/desktop")
+
+    detection = @detection <> "__SQLITE__\n" <> @sqlite_files
+
+    enqueue(stub, [
+      exec_reply(detection),
+      exec_reply(@pg_query),
+      exec_reply(@mysql_query)
+    ])
+
+    view |> element("#icon-databases") |> render_click()
+    wait_until(fn -> has_element?(view, "#db-engine-sqlite-host") end)
+
+    html = render(view)
+    assert html =~ "/var/lib/myapp/data.db"
+    assert html =~ "3 engines"
+    refute has_element?(view, "#db-terminate-sqlite-host")
+    refute has_element?(view, "#db-start-sqlite-host")
+
+    enqueue(stub, [exec_reply(@sqlite_tables)])
+
+    view
+    |> element("#db-open-sqlite-host--var-lib-myapp-data-db")
+    |> render_click()
+
+    wait_until(fn ->
+      has_element?(view, "#db-table-sqlite-host--var-lib-myapp-data-db-users")
+    end)
+
+    enqueue(stub, [
+      exec_reply(@sqlite_columns),
+      exec_reply(@sqlite_index_list),
+      exec_reply(@sqlite_index_id),
+      exec_reply(@sqlite_index_email)
+    ])
+
+    view
+    |> element("#db-table-sqlite-host--var-lib-myapp-data-db-users")
+    |> render_click()
+
+    wait_until(fn ->
+      has_element?(view, "#db-schema-sqlite-host--var-lib-myapp-data-db-main-users")
+    end)
+
+    html = render(view)
+    assert html =~ "varchar(255)"
+    assert html =~ "users_pkey"
   end
 end

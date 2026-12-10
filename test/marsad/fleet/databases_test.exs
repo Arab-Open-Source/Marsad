@@ -36,6 +36,67 @@ defmodule Marsad.Fleet.DatabasesTest do
   total|3
   """
 
+  @pg_tables """
+  tbl|public|users|52428800|1234
+  tbl|public|orders|1048576|-1
+  """
+
+  @pg_columns """
+  col|id|integer|no|nextval('users_id_seq'::regclass)
+  col|email|character varying(255)|no|
+  col|bio|text|yes|
+  """
+
+  @pg_indexes """
+  idx|users_pkey|1|1|id
+  idx|users_email_key|1|0|email
+  idx|users_bio_idx|0|0|bio
+  """
+
+  @mysql_tables """
+  tbl|shop|customers|2097152|42
+  tbl|shop|orders|1048576|7
+  """
+
+  @mysql_columns """
+  col|id|int unsigned|no|PRI|
+  col|email|varchar(255)|no|UNI|
+  col|note|text|yes||
+  """
+
+  @mysql_indexes """
+  idx|PRIMARY|1|1|id
+  idx|email|1|0|email
+  idx|note_idx|0|0|note
+  """
+
+  @sqlite_files """
+  3.45.1 2024-01-30 16:01:20 2b2f6d9e48a3da0e
+  1048576|/srv/shop/orders.sqlite3
+  52428800|/var/lib/myapp/data.db
+  0|/var/lib/empty.db
+  garbage line
+  """
+
+  @sqlite_tables """
+  tbl|main|orders||-1
+  tbl|main|users||-1
+  """
+
+  @sqlite_columns """
+  col|id|INTEGER|no|PK|
+  col|email|varchar(255)|no||
+  col|bio|TEXT|yes||
+  """
+
+  @sqlite_index_list """
+  0|users_pkey|1|pk|0
+  1|users_email_idx|0|c|0
+  """
+
+  @sqlite_index_id "col|id\n"
+  @sqlite_index_email "col|email\n"
+
   describe "parsers" do
     test "parse_pg_lsclusters/1 extracts clusters and skips garbage" do
       out = @pg_clusters <> "garbage line\n15\tmain\textra\n"
@@ -94,6 +155,19 @@ defmodule Marsad.Fleet.DatabasesTest do
 
     test "parse_int_lines/1 keeps only integers" do
       assert Databases.parse_int_lines("101\n\nfoo\n102\n") == [101, 102]
+    end
+
+    test "parse_sqlite_files/1 extracts sized files, drops empties and sorts by size" do
+      assert [
+               %{name: "/var/lib/myapp/data.db", size_bytes: 52_428_800, connections: nil},
+               %{name: "/srv/shop/orders.sqlite3", size_bytes: 1_048_576, connections: nil}
+             ] = Databases.parse_sqlite_files(@sqlite_files)
+    end
+
+    test "parse_sqlite_version/1 reads the sqlite3 --version banner" do
+      assert Databases.parse_sqlite_version(@sqlite_files) == "3.45.1"
+      assert Databases.parse_sqlite_version("1048576|/srv/x.db\n") == nil
+      assert Databases.parse_sqlite_version("") == nil
     end
   end
 
@@ -245,6 +319,57 @@ defmodule Marsad.Fleet.DatabasesTest do
       assert named.kind == :postgres
       assert named.container == "app-pg-1"
     end
+
+    test "sqlite files on the host join the overview as a file engine" do
+      server = insert_server()
+      stub = start_stub(server.id)
+
+      detection = @detection <> "__SQLITE__\n" <> @sqlite_files
+
+      enqueue(stub, [
+        exec_reply(detection),
+        exec_reply(@pg_query),
+        exec_reply(@mysql_query)
+      ])
+
+      assert {:ok, engines} = Databases.overview(server.id)
+      assert [_pg, _mysql, sqlite] = engines
+
+      assert sqlite.kind == :sqlite
+      assert sqlite.label == "SQLite"
+      assert sqlite.version == "3.45.1"
+      assert sqlite.status == :unknown
+      assert sqlite.unit == nil
+      assert sqlite.source == :host
+      assert sqlite.container == nil
+      assert sqlite.detail_error == nil
+
+      assert [
+               %{name: "/var/lib/myapp/data.db", size_bytes: 52_428_800, connections: nil},
+               %{name: "/srv/shop/orders.sqlite3", size_bytes: 1_048_576, connections: nil}
+             ] = sqlite.databases
+    end
+
+    test "sqlite files without the sqlite3 CLI keep sizes but surface a detail_error" do
+      server = insert_server()
+      stub = start_stub(server.id)
+
+      detection = @detection <> "__SQLITE__\n1048576|/srv/shop/orders.sqlite3\n"
+
+      enqueue(stub, [
+        exec_reply(detection),
+        exec_reply(@pg_query),
+        exec_reply(@mysql_query)
+      ])
+
+      assert {:ok, engines} = Databases.overview(server.id)
+      assert [_pg, _mysql, sqlite] = engines
+
+      assert sqlite.kind == :sqlite
+      assert sqlite.version == nil
+      assert sqlite.detail_error =~ "sqlite3"
+      assert [%{name: "/srv/shop/orders.sqlite3", size_bytes: 1_048_576}] = sqlite.databases
+    end
   end
 
   describe "service_action/3" do
@@ -349,6 +474,218 @@ defmodule Marsad.Fleet.DatabasesTest do
                Databases.container_action(server.id, "x; rm -rf /", "stop")
 
       assert {:error, :invalid_action} = Databases.container_action(server.id, "pg-main", "rm")
+    end
+  end
+
+  describe "tables/4" do
+    test "lists postgres tables on the host engine" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@pg_tables)])
+
+      assert {:ok,
+              [
+                %{
+                  name: "users",
+                  schema: "public",
+                  size_bytes: 52_428_800,
+                  row_estimate: 1234
+                },
+                %{name: "orders", schema: "public", size_bytes: 1_048_576, row_estimate: nil}
+              ]} = Databases.tables(server.id, :postgres, "appdb")
+    end
+
+    test "lists mysql tables on the host engine" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@mysql_tables)])
+
+      assert {:ok,
+              [
+                %{name: "customers", schema: "shop", size_bytes: 2_097_152, row_estimate: 42},
+                %{name: "orders", schema: "shop", size_bytes: 1_048_576, row_estimate: 7}
+              ]} = Databases.tables(server.id, :mysql, "shop")
+    end
+
+    test "lists postgres tables inside a docker container" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@pg_tables)])
+
+      assert {:ok, [%{name: "users", schema: "public", size_bytes: 52_428_800} | _]} =
+               Databases.tables(server.id, :postgres, "appdb", "pg-main")
+    end
+
+    test "lists mariadb tables inside a docker container" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@mysql_tables)])
+
+      assert {:ok, [%{name: "customers", schema: "shop", row_estimate: 42} | _]} =
+               Databases.tables(server.id, :mariadb, "shop", "my-db")
+    end
+
+    test "lists sqlite tables of a database file on the host" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@sqlite_tables)])
+
+      assert {:ok,
+              [
+                %{name: "orders", schema: "main", size_bytes: nil, row_estimate: nil},
+                %{name: "users", schema: "main", size_bytes: nil, row_estimate: nil}
+              ]} = Databases.tables(server.id, :sqlite, "/var/lib/myapp/data.db")
+    end
+  end
+
+  describe "describe_table/6" do
+    test "describes a postgres table with columns and indexes" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@pg_columns), exec_reply(@pg_indexes)])
+
+      assert {:ok,
+              %{
+                columns: [
+                  %{
+                    name: "id",
+                    type: "integer",
+                    nullable: false,
+                    default: "nextval('users_id_seq'::regclass)"
+                  },
+                  %{name: "email", type: "character varying(255)", nullable: false, default: nil},
+                  %{name: "bio", type: "text", nullable: true, default: nil}
+                ],
+                indexes: [
+                  %{name: "users_pkey", unique: true, primary: true, columns: ["id"]},
+                  %{name: "users_email_key", unique: true, primary: false, columns: ["email"]},
+                  %{name: "users_bio_idx", unique: false, primary: false, columns: ["bio"]}
+                ]
+              }} =
+               Databases.describe_table(server.id, :postgres, "appdb", "public", "users")
+    end
+
+    test "describes a mysql table with columns and indexes" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@mysql_columns), exec_reply(@mysql_indexes)])
+
+      assert {:ok,
+              %{
+                columns: [
+                  %{name: "id", type: "int unsigned", nullable: false, key: "PRI", default: nil},
+                  %{
+                    name: "email",
+                    type: "varchar(255)",
+                    nullable: false,
+                    key: "UNI",
+                    default: nil
+                  },
+                  %{name: "note", type: "text", nullable: true, key: nil, default: nil}
+                ],
+                indexes: [
+                  %{name: "PRIMARY", unique: true, primary: true, columns: ["id"]},
+                  %{name: "email", unique: true, primary: false, columns: ["email"]},
+                  %{name: "note_idx", unique: false, primary: false, columns: ["note"]}
+                ]
+              }} =
+               Databases.describe_table(server.id, :mysql, "shop", nil, "customers")
+    end
+
+    test "describes a postgres table inside a docker container" do
+      server = insert_server()
+      stub = start_stub(server.id)
+      enqueue(stub, [exec_reply(@pg_columns), exec_reply(@pg_indexes)])
+
+      assert {:ok, %{columns: [%{name: "id", type: "integer"} | _], indexes: [_ | _]}} =
+               Databases.describe_table(
+                 server.id,
+                 :postgres,
+                 "appdb",
+                 "public",
+                 "users",
+                 "pg-main"
+               )
+    end
+
+    test "describes a sqlite table with columns and indexes" do
+      server = insert_server()
+      stub = start_stub(server.id)
+
+      enqueue(stub, [
+        exec_reply(@sqlite_columns),
+        exec_reply(@sqlite_index_list),
+        exec_reply(@sqlite_index_id),
+        exec_reply(@sqlite_index_email)
+      ])
+
+      assert {:ok,
+              %{
+                columns: [
+                  %{name: "id", type: "INTEGER", nullable: false, key: "PK", default: nil},
+                  %{name: "email", type: "varchar(255)", nullable: false, key: nil, default: nil},
+                  %{name: "bio", type: "TEXT", nullable: true, key: nil, default: nil}
+                ],
+                indexes: [
+                  %{name: "users_pkey", unique: true, primary: true, columns: ["id"]},
+                  %{name: "users_email_idx", unique: false, primary: false, columns: ["email"]}
+                ]
+              }} =
+               Databases.describe_table(
+                 server.id,
+                 :sqlite,
+                 "/var/lib/myapp/data.db",
+                 nil,
+                 "users"
+               )
+    end
+  end
+
+  describe "tables/4 and describe_table/6 validation" do
+    test "rejects invalid kind, database, schema, table and container without touching the server" do
+      server = insert_server()
+
+      assert {:error, :invalid_kind} = Databases.tables(server.id, :mongodb, "appdb")
+
+      assert {:error, :invalid_database} =
+               Databases.tables(server.id, :postgres, "app db; rm -rf /")
+
+      assert {:error, :invalid_database} = Databases.tables(server.id, :postgres, "")
+
+      assert {:error, :invalid_container} =
+               Databases.tables(server.id, :postgres, "appdb", "x; rm -rf /")
+
+      assert {:error, :invalid_schema} =
+               Databases.describe_table(server.id, :postgres, "appdb", "bad schema", "users")
+
+      assert {:error, :invalid_table} =
+               Databases.describe_table(
+                 server.id,
+                 :postgres,
+                 "appdb",
+                 "public",
+                 "users; DROP TABLE users"
+               )
+
+      assert {:error, :invalid_kind} =
+               Databases.describe_table(server.id, :mongodb, "appdb", nil, "users")
+
+      assert {:error, :invalid_database} = Databases.tables(server.id, :sqlite, "data.db")
+
+      assert {:error, :invalid_database} =
+               Databases.tables(server.id, :sqlite, "/var/lib/../data.db")
+
+      assert {:error, :invalid_container} =
+               Databases.tables(server.id, :sqlite, "/var/lib/myapp/data.db", "some-container")
+
+      assert {:error, :invalid_table} =
+               Databases.describe_table(
+                 server.id,
+                 :sqlite,
+                 "/var/lib/myapp/data.db",
+                 nil,
+                 "users; DROP TABLE users"
+               )
     end
   end
 

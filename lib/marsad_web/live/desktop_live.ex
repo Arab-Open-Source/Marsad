@@ -998,6 +998,109 @@ defmodule MarsadWeb.DesktopLive do
 
   def handle_event("db-terminate-idle", _params, socket), do: {:noreply, socket}
 
+  # -- database browsing (tables / schema) ------------------------------------
+  #
+  # Read-only and lazy: expanding a database or a table spawns one
+  # bounded SSH query. While a browse query runs, `busy` blocks the
+  # other database actions, exactly like an engine action.
+
+  def handle_event("db-tables", %{"kind" => kind_str, "database" => database} = params, socket)
+      when kind_str in ~w(postgres mysql mariadb sqlite) and is_binary(database) and
+             database != "" do
+    # Fixed lookup, never String.to_atom/1 on user input.
+    kind =
+      %{
+        "postgres" => :postgres,
+        "mysql" => :mysql,
+        "mariadb" => :mariadb,
+        "sqlite" => :sqlite
+      }[kind_str]
+
+    container =
+      if params["container"] in [nil, ""], do: nil, else: params["container"]
+
+    key = DatabasesPanel.db_key(kind, container, database)
+
+    case socket.assigns.databases do
+      %{server_id: sid, busy: nil} = d ->
+        case DatabasesPanel.toggle_database(d, key) do
+          {updated, :load} ->
+            ref = DatabasesPanel.spawn_tables(self(), sid, kind, container, database)
+
+            socket =
+              assign_databases(socket, fn _ ->
+                %{updated | busy: %{action: "loading tables"}, tables_ref: ref}
+              end)
+
+            {:noreply, socket}
+
+          {updated, _} ->
+            {:noreply, assign_databases(socket, fn _ -> updated end)}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("db-tables", _params, socket), do: {:noreply, socket}
+
+  def handle_event(
+        "db-describe",
+        %{"kind" => kind_str, "database" => database, "table" => table} = params,
+        socket
+      )
+      when kind_str in ~w(postgres mysql mariadb sqlite) and is_binary(database) and
+             database != "" and is_binary(table) and table != "" do
+    kind =
+      %{
+        "postgres" => :postgres,
+        "mysql" => :mysql,
+        "mariadb" => :mariadb,
+        "sqlite" => :sqlite
+      }[kind_str]
+
+    container =
+      if params["container"] in [nil, ""], do: nil, else: params["container"]
+
+    schema = if params["schema"] in [nil, ""], do: nil, else: params["schema"]
+
+    key = DatabasesPanel.db_key(kind, container, database)
+    tkey = DatabasesPanel.table_key(key, schema, table)
+
+    case socket.assigns.databases do
+      %{server_id: sid, busy: nil} = d ->
+        case DatabasesPanel.toggle_table(d, key, tkey) do
+          {updated, :load} ->
+            ref =
+              DatabasesPanel.spawn_describe(
+                self(),
+                sid,
+                kind,
+                container,
+                database,
+                schema,
+                table
+              )
+
+            socket =
+              assign_databases(socket, fn _ ->
+                %{updated | busy: %{action: "describing table"}, describe_ref: ref}
+              end)
+
+            {:noreply, socket}
+
+          {updated, _} ->
+            {:noreply, assign_databases(socket, fn _ -> updated end)}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("db-describe", _params, socket), do: {:noreply, socket}
+
   def handle_event("docker-tab", %{"tab" => tab}, socket)
       when tab in ~w(containers images stacks activity) do
     socket = assign_docker(socket, fn d -> %{d | tab: tab} end)
@@ -2435,6 +2538,48 @@ defmodule MarsadWeb.DesktopLive do
     end
   end
 
+  # Browse results carry no key back, but `busy` allows only one
+  # tables/describe query at a time, so the loading entry in
+  # `state.expanded` identifies the target unambiguously.
+  def handle_info({:db_tables, ref, sid, result}, socket) do
+    case socket.assigns.databases do
+      %{server_id: ^sid, tables_ref: ^ref} = d ->
+        updated =
+          case loading_key(d.expanded, :loading_tables) do
+            nil -> %{d | busy: nil, tables_ref: nil}
+            key -> %{DatabasesPanel.finish_tables(d, key, result) | busy: nil, tables_ref: nil}
+          end
+
+        {:noreply, assign_databases(socket, fn _ -> updated end)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_info({:db_describe, ref, sid, result}, socket) do
+    case socket.assigns.databases do
+      %{server_id: ^sid, describe_ref: ^ref} = d ->
+        updated =
+          case loading_describe_key(d.expanded) do
+            nil ->
+              %{d | busy: nil, describe_ref: nil}
+
+            {key, tkey} ->
+              %{
+                DatabasesPanel.finish_describe(d, key, tkey, result)
+                | busy: nil,
+                  describe_ref: nil
+              }
+          end
+
+        {:noreply, assign_databases(socket, fn _ -> updated end)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_info({:docker_list, ref, sid, result}, socket) do
     if docker_ref?(socket, :list_ref, ref, sid) do
       {:noreply, assign_docker(socket, fn d -> %{d | data: result, list_ref: nil} end)}
@@ -3095,6 +3240,19 @@ defmodule MarsadWeb.DesktopLive do
       %{server_id: ^sid} = d -> Map.get(d, field) == ref
       _ -> false
     end
+  end
+
+  # The one expanded-database entry whose tables query is in flight.
+  defp loading_key(expanded, field) do
+    Enum.find_value(expanded || %{}, fn {key, entry} ->
+      if Map.get(entry, field), do: key
+    end)
+  end
+
+  defp loading_describe_key(expanded) do
+    Enum.find_value(expanded || %{}, fn {key, entry} ->
+      if entry.loading_description, do: {key, entry.open_table}
+    end)
   end
 
   defp logs_opts(state), do: Logs.logs_opts(state)

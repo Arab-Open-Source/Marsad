@@ -1,8 +1,9 @@
 defmodule MarsadWeb.Desktop.DatabasesPanel do
   @moduledoc """
   Databases app: detected PostgreSQL / MySQL / MariaDB engines on the
-  selected server, their databases with sizes and connection counts, and
-  service-level controls (start/stop/restart, terminate idle sessions).
+  selected server, SQLite database files found on the host, their
+  databases with sizes and connection counts, and service-level
+  controls (start/stop/restart, terminate idle sessions).
 
   Mirrors `DockerPanel`: the panel renders from `@state`, all IO happens
   in `DesktopLive` through tasks that report back tagged messages, and
@@ -99,7 +100,8 @@ defmodule MarsadWeb.Desktop.DatabasesPanel do
         <div :if={@state.data == {:ok, []}} class="py-10 text-center">
           <p class="text-sm font-medium">No database engines detected</p>
           <p class="mt-1 text-xs text-base-content/55">
-            PostgreSQL or MySQL/MariaDB isn't running on this server — or isn't installed.
+            PostgreSQL or MySQL/MariaDB isn't running on this server — or isn't installed —
+            and no SQLite database files were found under the usual roots.
           </p>
         </div>
       </div>
@@ -108,6 +110,8 @@ defmodule MarsadWeb.Desktop.DatabasesPanel do
   end
 
   defp engine_card(assigns) do
+    assigns = assign(assigns, :db_rows, database_rows(assigns.engine, assigns.state))
+
     ~H"""
     <section
       id={"db-engine-#{engine_key(@engine)}"}
@@ -163,12 +167,152 @@ defmodule MarsadWeb.Desktop.DatabasesPanel do
               </td>
             </tr>
             <tr
-              :for={db <- @engine.databases}
+              :for={row <- @db_rows}
               class="border-b border-base-content/5 last:border-0 hover:bg-base-content/[0.04]"
             >
-              <td class="px-3 py-2 font-mono font-medium">{db.name}</td>
-              <td class="px-3 py-2 text-right font-mono">{format_size(db.size_bytes)}</td>
-              <td class="px-3 py-2 text-right font-mono">{db.connections || "—"}</td>
+              <td class="px-3 py-2 align-top">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono font-medium">{row.db.name}</span>
+                  <button
+                    id={"db-open-#{dom_id(row.key)}"}
+                    phx-click="db-tables"
+                    phx-value-kind={@engine.kind}
+                    phx-value-container={@engine.container}
+                    phx-value-database={row.db.name}
+                    disabled={@state.busy != nil}
+                    class="btn btn-xs btn-ghost border border-base-content/15 disabled:opacity-40"
+                    title="List tables in this database"
+                  >
+                    <.icon
+                      name={if(row.entry.open, do: "hero-chevron-up", else: "hero-chevron-down")}
+                      class="size-3.5"
+                    /> Tables
+                  </button>
+                </div>
+                <div
+                  :if={row.entry.open}
+                  class="mt-2 space-y-1 rounded-lg border border-base-content/10 bg-base-content/[0.02] p-2"
+                >
+                  <p
+                    :if={row.entry.loading_tables}
+                    class="flex items-center gap-1.5 text-[11px] text-base-content/55"
+                  >
+                    <span class="loading loading-spinner loading-xs" /> Loading tables…
+                  </p>
+                  <p :if={row.entry.tables_error} class="text-[11px] text-red-500">
+                    Could not list tables: {error_text(row.entry.tables_error)}
+                  </p>
+                  <p
+                    :if={row.entry.tables == []}
+                    class="text-[11px] text-base-content/50"
+                  >
+                    No tables in this database.
+                  </p>
+                  <div :for={table <- row.entry.tables || []}>
+                    <div class="flex items-center gap-2">
+                      <button
+                        id={"db-table-#{dom_id(row.key)}-#{table.name}"}
+                        phx-click="db-describe"
+                        phx-value-kind={@engine.kind}
+                        phx-value-container={@engine.container}
+                        phx-value-database={row.db.name}
+                        phx-value-schema={table.schema}
+                        phx-value-table={table.name}
+                        disabled={@state.busy != nil}
+                        class="btn btn-xs btn-ghost px-1 font-mono normal-case disabled:opacity-40"
+                        title="Describe this table"
+                      >
+                        <.icon
+                          name={
+                            if(table_open?(row.entry, row.key, table),
+                              do: "hero-chevron-up",
+                              else: "hero-chevron-down"
+                            )
+                          }
+                          class="size-3.5"
+                        /> {table.name}
+                      </button>
+                      <span class="ml-auto font-mono text-[11px] text-base-content/50">
+                        {format_size(table.size_bytes)} · {table.row_estimate || "—"} rows
+                      </span>
+                    </div>
+                    <div
+                      :if={table_open?(row.entry, row.key, table)}
+                      id={
+                        "db-schema-#{dom_id(table_key(row.key, table.schema, table.name))}"
+                      }
+                      class="mt-1.5 mb-2 ml-4 space-y-2 rounded-lg border border-base-content/10 bg-base-content/[0.03] p-2"
+                    >
+                      <p
+                        :if={row.entry.loading_description}
+                        class="flex items-center gap-1.5 text-[11px] text-base-content/55"
+                      >
+                        <span class="loading loading-spinner loading-xs" /> Loading schema…
+                      </p>
+                      <p :if={row.entry.description_error} class="text-[11px] text-red-500">
+                        Could not describe table: {error_text(row.entry.description_error)}
+                      </p>
+                      <div :if={row.entry.description} class="space-y-2">
+                        <table class="w-full text-left text-[11px]">
+                          <thead>
+                            <tr class="text-base-content/50">
+                              <th class="py-1 pr-2 font-medium">Column</th>
+                              <th class="py-1 pr-2 font-medium">Type</th>
+                              <th class="py-1 pr-2 font-medium">Null</th>
+                              <th class="py-1 pr-2 font-medium">Key</th>
+                              <th class="py-1 font-medium">Default</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr
+                              :for={col <- row.entry.description.columns}
+                              class="border-t border-base-content/5"
+                            >
+                              <td class="py-1 pr-2 font-mono">{col.name}</td>
+                              <td class="py-1 pr-2 font-mono text-base-content/70">{col.type}</td>
+                              <td class="py-1 pr-2">
+                                {if(col.nullable, do: "NULL", else: "NOT NULL")}
+                              </td>
+                              <td class="py-1 pr-2 font-mono">{Map.get(col, :key) || "—"}</td>
+                              <td class="py-1 font-mono text-base-content/70">
+                                {col[:default] || "—"}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                        <div :if={row.entry.description.indexes != []}>
+                          <p class="text-[11px] font-medium text-base-content/60">Indexes</p>
+                          <p
+                            :for={idx <- row.entry.description.indexes}
+                            class="font-mono text-[11px] text-base-content/70"
+                          >
+                            {idx.name}
+                            <span
+                              :if={idx.primary}
+                              class="ml-1 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400"
+                            >
+                              PK
+                            </span>
+                            <span
+                              :if={idx.unique && !idx.primary}
+                              class="ml-1 rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400"
+                            >
+                              unique
+                            </span>
+                            ({Enum.join(idx.columns, ", ")})
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </td>
+              <td class="px-3 py-2 text-right align-top font-mono">
+                {format_size(row.db.size_bytes)}
+              </td>
+              <td class="px-3 py-2 text-right align-top font-mono">
+                {row.db.connections || "—"}
+              </td>
             </tr>
           </tbody>
         </table>
@@ -252,7 +396,7 @@ defmodule MarsadWeb.Desktop.DatabasesPanel do
             Restart container
           </button>
           <button
-            :if={@engine.status == :running}
+            :if={@engine.status == :running && @engine.kind != :sqlite}
             id={"db-terminate-#{engine_key(@engine)}"}
             phx-click="db-terminate-idle"
             phx-value-kind={@engine.kind}
@@ -272,7 +416,16 @@ defmodule MarsadWeb.Desktop.DatabasesPanel do
   # -- state + spawning (called from DesktopLive) --------------------------------
 
   def fresh_state(server_id) do
-    %{server_id: server_id, data: nil, overview_ref: nil, busy: nil, action_ref: nil}
+    %{
+      server_id: server_id,
+      data: nil,
+      overview_ref: nil,
+      busy: nil,
+      action_ref: nil,
+      tables_ref: nil,
+      describe_ref: nil,
+      expanded: %{}
+    }
   end
 
   def spawn_overview(parent, server_id) do
@@ -327,9 +480,161 @@ defmodule MarsadWeb.Desktop.DatabasesPanel do
     ref
   end
 
+  def spawn_tables(parent, server_id, kind, container, database) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(
+        parent,
+        {:db_tables, ref, server_id, Databases.tables(server_id, kind, database, container)}
+      )
+    end)
+
+    ref
+  end
+
+  def spawn_describe(parent, server_id, kind, container, database, schema, table) do
+    ref = make_ref()
+
+    Task.start(fn ->
+      send(
+        parent,
+        {:db_describe, ref, server_id,
+         Databases.describe_table(server_id, kind, database, schema, table, container)}
+      )
+    end)
+
+    ref
+  end
+
+  # Identity of one expanded database / table inside `state.expanded`.
+  # `DesktopLive` rebuilds the same keys from event params, so both
+  # sides must go through these functions.
+  def db_key(kind, container, database), do: "#{kind}-#{container || "host"}:#{database}"
+
+  def table_key(db_key, schema, table), do: "#{db_key}:#{schema}.#{table}"
+
+  # Toggles a database open/closed. Returns `{state, :load}` when the
+  # caller must spawn the tables query, `:close` when the cached list
+  # was simply hidden, and `:ignore` while a query is in flight.
+  def toggle_database(state, key) do
+    entry = entry_for(state, key)
+
+    cond do
+      entry.loading_tables or entry.loading_description ->
+        {state, :ignore}
+
+      entry.open and entry.tables != nil ->
+        {put_entry(state, key, %{entry | open: false}), :close}
+
+      true ->
+        updated = %{entry | open: true, loading_tables: true, tables_error: nil}
+        {put_entry(state, key, updated), :load}
+    end
+  end
+
+  def toggle_table(state, key, table_key) do
+    entry = entry_for(state, key)
+
+    cond do
+      entry.loading_description ->
+        {state, :ignore}
+
+      entry.open_table == table_key and entry.description != nil ->
+        updated = %{entry | open_table: nil, description: nil, description_error: nil}
+        {put_entry(state, key, updated), :close}
+
+      true ->
+        updated = %{
+          entry
+          | open_table: table_key,
+            loading_description: true,
+            description: nil,
+            description_error: nil
+        }
+
+        {put_entry(state, key, updated), :load}
+    end
+  end
+
+  def finish_tables(state, key, result) do
+    entry = entry_for(state, key)
+
+    updated =
+      case result do
+        {:ok, tables} -> %{entry | loading_tables: false, tables: tables, tables_error: nil}
+        {:error, reason} -> %{entry | loading_tables: false, tables: nil, tables_error: reason}
+      end
+
+    put_entry(state, key, updated)
+  end
+
+  def finish_describe(state, key, table_key, result) do
+    entry = entry_for(state, key)
+
+    updated =
+      if entry.open_table == table_key do
+        case result do
+          {:ok, description} ->
+            %{
+              entry
+              | loading_description: false,
+                description: description,
+                description_error: nil
+            }
+
+          {:error, reason} ->
+            %{entry | loading_description: false, description: nil, description_error: reason}
+        end
+      else
+        entry
+      end
+
+    put_entry(state, key, updated)
+  end
+
+  defp fresh_entry do
+    %{
+      open: false,
+      tables: nil,
+      tables_error: nil,
+      loading_tables: false,
+      open_table: nil,
+      description: nil,
+      description_error: nil,
+      loading_description: false
+    }
+  end
+
+  defp entry_for(state, key), do: Map.get(Map.get(state, :expanded) || %{}, key, fresh_entry())
+
+  defp put_entry(state, key, entry) do
+    Map.put(state, :expanded, Map.put(Map.get(state, :expanded) || %{}, key, entry))
+  end
+
   # -- helpers -------------------------------------------------------------------
 
   defp engine_key(engine), do: "#{engine.kind}-#{engine.container || "host"}"
+
+  # Precomputed in `engine_card/1` so the `:for` loop only reads fields.
+  defp database_rows(engine, state) do
+    Enum.map(engine.databases, fn db ->
+      key = db_key(engine.kind, engine.container, db.name)
+      %{db: db, key: key, entry: entry_for(state, key)}
+    end)
+  end
+
+  defp table_open?(entry, db_key, table) do
+    entry.open_table != nil and
+      entry.open_table == table_key(db_key, table.schema, table.name)
+  end
+
+  # SQLite database names are absolute paths, so `/` must go too —
+  # otherwise the ids are unusable as CSS selectors.
+  defp dom_id(key), do: String.replace(key, [":", ".", "/"], "-")
+
+  defp error_text(reason) when is_binary(reason), do: reason
+  defp error_text(reason), do: inspect(reason)
 
   defp status_label(:running), do: "Running"
   defp status_label(:stopped), do: "Stopped"
