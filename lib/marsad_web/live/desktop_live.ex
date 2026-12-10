@@ -24,6 +24,7 @@ defmodule MarsadWeb.DesktopLive do
   alias Marsad.Settings
   alias Marsad.Snippets
   alias Marsad.Terminal
+  alias MarsadWeb.Desktop.DatabasesPanel
   alias MarsadWeb.Desktop.DockerPanel
   alias MarsadWeb.Desktop.FilesComponent
   alias MarsadWeb.Desktop.Logs
@@ -37,6 +38,7 @@ defmodule MarsadWeb.DesktopLive do
     %{id: "files", name: "Files", icon: "hero-folder", desc: "SFTP file explorer"},
     %{id: "monitor", name: "Monitor", icon: "hero-chart-bar", desc: "Live server metrics"},
     %{id: "docker", name: "Docker", icon: "hero-cube", desc: "Container management"},
+    %{id: "databases", name: "Databases", icon: "hero-circle-stack", desc: "PostgreSQL & MySQL"},
     %{
       id: "systemd",
       name: "Systemd",
@@ -96,6 +98,7 @@ defmodule MarsadWeb.DesktopLive do
       |> assign(:proc_page, 1)
       |> assign(:proc_per_page, 10)
       |> assign(:docker, nil)
+      |> assign(:databases, nil)
       |> assign(:systemd, nil)
       |> assign(:nginx, nil)
       |> assign(:nginx_load_ref, nil)
@@ -912,6 +915,88 @@ defmodule MarsadWeb.DesktopLive do
   def handle_event("docker-refresh", _params, socket) do
     {:noreply, reload_docker_list(socket)}
   end
+
+  def handle_event("db-server", %{"server_id" => ""}, socket) do
+    {:noreply, assign(socket, :databases, nil)}
+  end
+
+  def handle_event("db-server", %{"server_id" => id}, socket) do
+    {:noreply, load_databases(socket, String.to_integer(id))}
+  end
+
+  def handle_event("db-refresh", _params, socket) do
+    {:noreply, reload_databases_overview(socket)}
+  end
+
+  def handle_event("db-action", %{"action" => action, "unit" => unit}, socket)
+      when action in ~w(start stop restart) do
+    case socket.assigns.databases do
+      %{server_id: sid} = d ->
+        ref = DatabasesPanel.spawn_service_action(self(), sid, unit, action)
+
+        socket =
+          assign_databases(socket, fn _ ->
+            %{d | busy: %{action: action, unit: unit}, action_ref: ref}
+          end)
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("db-action", _params, socket), do: {:noreply, socket}
+
+  def handle_event(
+        "db-container-action",
+        %{"action" => action, "container" => container},
+        socket
+      )
+      when action in ~w(start stop restart) do
+    case socket.assigns.databases do
+      %{server_id: sid} = d ->
+        ref = DatabasesPanel.spawn_container_action(self(), sid, container, action)
+
+        socket =
+          assign_databases(socket, fn _ ->
+            %{d | busy: %{action: action, container: container}, action_ref: ref}
+          end)
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("db-container-action", _params, socket), do: {:noreply, socket}
+
+  def handle_event("db-terminate-idle", %{"kind" => kind_str} = params, socket)
+      when kind_str in ~w(postgres mysql mariadb) do
+    # Fixed lookup, never String.to_atom/1 on user input.
+    kind = %{"postgres" => :postgres, "mysql" => :mysql, "mariadb" => :mariadb}[kind_str]
+
+    container =
+      if params["container"] in [nil, ""], do: nil, else: params["container"]
+
+    case socket.assigns.databases do
+      %{server_id: sid} = d ->
+        ref = DatabasesPanel.spawn_terminate_idle(self(), sid, kind, container)
+
+        socket =
+          assign_databases(socket, fn _ ->
+            %{d | busy: %{action: "terminate idle"}, action_ref: ref}
+          end)
+
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("db-terminate-idle", _params, socket), do: {:noreply, socket}
 
   def handle_event("docker-tab", %{"tab" => tab}, socket)
       when tab in ~w(containers images stacks activity) do
@@ -2263,6 +2348,93 @@ defmodule MarsadWeb.DesktopLive do
 
   # Honest pill state: a live shell process means "connected", not
   # "a command is running" (only the remote shell knows that).
+  def handle_info({:db_overview, ref, sid, result}, socket) do
+    if databases_ref?(socket, :overview_ref, ref, sid) do
+      {:noreply, assign_databases(socket, fn d -> %{d | data: result, overview_ref: nil} end)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:db_action_done, ref, sid, action, unit, result}, socket) do
+    if databases_ref?(socket, :action_ref, ref, sid) do
+      socket =
+        case result do
+          {:ok, _message} ->
+            # Fleet.Databases.service_action/3 audits successful actions.
+            socket
+            |> push_event("show-toast", %{
+              id: "toast-#{System.unique_integer([:positive])}",
+              type: "success",
+              title: "Database service #{action}",
+              message: "#{unit} #{Services.action_past(action)} successfully",
+              duration: 3000
+            })
+            |> assign_databases(fn d -> %{d | busy: nil, action_ref: nil} end)
+            |> reload_databases_overview()
+
+          {:error, reason} ->
+            Services.audit(sid, "db_#{action}", unit, "failed: #{inspect(reason)}")
+
+            socket
+            |> push_event("show-toast", %{
+              id: "toast-#{System.unique_integer([:positive])}",
+              type: "error",
+              title: "Database service #{action} failed",
+              message: inspect(reason),
+              duration: 5000
+            })
+            |> assign_databases(fn d -> %{d | busy: nil, action_ref: nil} end)
+        end
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:db_terminate_done, ref, sid, kind, result}, socket) do
+    if databases_ref?(socket, :action_ref, ref, sid) do
+      socket =
+        case result do
+          {:ok, count} ->
+            # Fleet.Databases.terminate_idle/2 audits successful runs.
+            socket
+            |> push_event("show-toast", %{
+              id: "toast-#{System.unique_integer([:positive])}",
+              type: "success",
+              title: "Idle sessions terminated",
+              message: "Terminated #{count} idle session(s)",
+              duration: 3000
+            })
+            |> assign_databases(fn d -> %{d | busy: nil, action_ref: nil} end)
+            |> reload_databases_overview()
+
+          {:error, reason} ->
+            Services.audit(
+              sid,
+              "db_terminate_idle",
+              Atom.to_string(kind),
+              "failed: #{inspect(reason)}"
+            )
+
+            socket
+            |> push_event("show-toast", %{
+              id: "toast-#{System.unique_integer([:positive])}",
+              type: "error",
+              title: "Terminate idle failed",
+              message: inspect(reason),
+              duration: 5000
+            })
+            |> assign_databases(fn d -> %{d | busy: nil, action_ref: nil} end)
+        end
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:docker_list, ref, sid, result}, socket) do
     if docker_ref?(socket, :list_ref, ref, sid) do
       {:noreply, assign_docker(socket, fn d -> %{d | data: result, list_ref: nil} end)}
@@ -2887,6 +3059,44 @@ defmodule MarsadWeb.DesktopLive do
     end
   end
 
+  defp ensure_databases(%{assigns: %{databases: %{}}} = socket), do: socket
+
+  defp ensure_databases(socket) do
+    case socket.assigns.active_server_id do
+      nil -> socket
+      sid -> load_databases(socket, sid)
+    end
+  end
+
+  defp load_databases(socket, server_id) do
+    ref = DatabasesPanel.spawn_overview(self(), server_id)
+
+    assign(socket, :databases, %{DatabasesPanel.fresh_state(server_id) | overview_ref: ref})
+  end
+
+  defp reload_databases_overview(socket) do
+    case socket.assigns.databases do
+      %{server_id: sid} = d ->
+        ref = DatabasesPanel.spawn_overview(self(), sid)
+        assign(socket, :databases, %{d | data: nil, overview_ref: ref})
+
+      _ ->
+        socket
+    end
+  end
+
+  defp assign_databases(%{assigns: %{databases: nil}} = socket, _fun), do: socket
+
+  defp assign_databases(socket, fun),
+    do: assign(socket, :databases, fun.(socket.assigns.databases))
+
+  defp databases_ref?(socket, field, ref, sid) do
+    case socket.assigns.databases do
+      %{server_id: ^sid} = d -> Map.get(d, field) == ref
+      _ -> false
+    end
+  end
+
   defp logs_opts(state), do: Logs.logs_opts(state)
 
   defp parse_log_tail(tail), do: Logs.parse_log_tail(tail)
@@ -3211,6 +3421,9 @@ defmodule MarsadWeb.DesktopLive do
 
         "docker" ->
           ensure_docker(socket)
+
+        "databases" ->
+          ensure_databases(socket)
 
         "systemd" ->
           ensure_systemd(socket)
@@ -3658,6 +3871,11 @@ defmodule MarsadWeb.DesktopLive do
                     <DockerPanel.panel
                       servers={@servers}
                       state={@docker || %{server_id: nil, data: nil, logs: nil}}
+                    />
+                  <% w.app == "databases" -> %>
+                    <DatabasesPanel.panel
+                      servers={@servers}
+                      state={@databases || %{server_id: nil, data: nil}}
                     />
                   <% w.app == "systemd" -> %>
                     <SystemdPanel.panel
