@@ -30,6 +30,17 @@ export const DockTooltip = {
     this._onLeave = () => this._hide()
     this._onScroll = () => this._hide()
 
+    // Palette changes are pushed from DesktopLive (Settings picker);
+    // this hook lives on the always-mounted dock, so it doubles as the
+    // palette sync point for the whole page (<html data-palette>).
+    this.handleEvent("set_palette", ({ palette }) => {
+      if (!palette) return
+      try {
+        localStorage.setItem("phx:palette", palette)
+      } catch (_e) {}
+      document.documentElement.setAttribute("data-palette", palette)
+    })
+
     this.el.addEventListener("mouseover", this._onOver)
     this.el.addEventListener("mouseleave", this._onLeave)
     this.el.addEventListener("scroll", this._onScroll, { passive: true })

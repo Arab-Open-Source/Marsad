@@ -22,13 +22,52 @@ defmodule Marsad.Settings do
     "rose" => %{name: "Rose", hex: "#BE123C", ink: "#FFFFFF"}
   }
 
+  # Palettes re-tint the whole surface scale (base colors + primary) on
+  # top of the light/dark mode; the accent picker stays an independent
+  # override. Picking a palette also adopts its suggested accent.
+  # `light`/`dark` are the surface preview colors used by the picker UI.
+  @palettes %{
+    "slate" => %{
+      name: "Slate",
+      accent: "ocean",
+      swatch: "#2563EB",
+      light: "#F8FAFC",
+      dark: "#111827"
+    },
+    "dune" => %{
+      name: "Dune",
+      accent: "amber",
+      swatch: "#B45309",
+      light: "#FFF9EF",
+      dark: "#1C1510"
+    },
+    "forest" => %{
+      name: "Forest",
+      accent: "emerald",
+      swatch: "#047857",
+      light: "#F2FBF7",
+      dark: "#0B1712"
+    },
+    "nebula" => %{
+      name: "Nebula",
+      accent: "violet",
+      swatch: "#6D28D9",
+      light: "#F6F3FF",
+      dark: "#150E26"
+    }
+  }
+
   @default_mode "dark"
   @default_accent "ocean"
+  @default_palette "slate"
   @default_interval 15_000
   @min_interval 5_000
 
   @doc "Curated accent choices as `%{key => %{name, hex, ink}}`."
   def accents, do: @accents
+
+  @doc "Curated palette choices as `%{key => %{name, accent, swatch, light, dark}}`."
+  def palettes, do: @palettes
 
   @doc "Supported theme modes."
   def theme_modes, do: @theme_modes
@@ -68,16 +107,18 @@ defmodule Marsad.Settings do
   def put_metrics_interval(_), do: {:error, :invalid_interval}
 
   @doc """
-  Effective appearance: `%{mode, accent, hex, ink}` with validated values.
-  Anything unknown falls back to the defaults.
+  Effective appearance: `%{mode, palette, accent, hex, ink}` with
+  validated values. Anything unknown falls back to the defaults.
   """
   def appearance do
     mode = get("theme_mode", @default_mode)
     accent_key = get("accent", @default_accent)
+    palette_key = get("palette", @default_palette)
     accent = Map.get(@accents, accent_key, @accents[@default_accent])
 
     %{
       mode: if(mode in @theme_modes, do: mode, else: @default_mode),
+      palette: if(Map.has_key?(@palettes, palette_key), do: palette_key, else: @default_palette),
       accent: if(Map.has_key?(@accents, accent_key), do: accent_key, else: @default_accent),
       hex: accent.hex,
       ink: accent.ink

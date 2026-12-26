@@ -99,6 +99,13 @@
   --noise: 0;
 }
 
+/* Palettes: [data-palette] variable overrides for the daisyUI color
+   tokens, layered over the light/dark themes above. Each palette ships
+   as its own block (light vars on :root/.marsad-desktop, dark vars with
+   [data-theme="dark"]). The default "slate" palette needs no block —
+   it IS the base themes defined above. Semantic colors
+   (success/warning/error/info) are intentionally untouched. */
+
 /* Add variants based on LiveView classes */
 @custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
 @custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);

@@ -1858,11 +1858,12 @@ defmodule MarsadWeb.DesktopLive do
 
   def handle_event("set-theme-mode", %{"mode" => mode}, socket) when mode in ["light", "dark"] do
     Retry.retry_settings(fn -> Settings.put("theme_mode", mode) end)
+    appearance = Settings.appearance()
 
     {:noreply,
      socket
-     |> assign(:appearance, Settings.appearance())
-     |> push_event("terminal_theme", %{mode: mode})
+     |> assign(:appearance, appearance)
+     |> push_event("terminal_theme", %{mode: "#{appearance.palette}-#{appearance.mode}"})
      |> push_event("code_editor_theme", %{theme: mode})}
   end
 
@@ -1874,6 +1875,26 @@ defmodule MarsadWeb.DesktopLive do
       {:noreply, assign(socket, :appearance, Settings.appearance())}
     else
       {:noreply, socket}
+    end
+  end
+
+  def handle_event("set-palette", %{"palette" => palette}, socket) do
+    case Settings.palettes()[palette] do
+      nil ->
+        {:noreply, socket}
+
+      meta ->
+        # A palette adopts its suggested accent (still overridable afterwards
+        # via the Accent picker).
+        Retry.retry_settings(fn -> Settings.put("palette", palette) end)
+        Retry.retry_settings(fn -> Settings.put("accent", meta.accent) end)
+        appearance = Settings.appearance()
+
+        {:noreply,
+         socket
+         |> assign(:appearance, appearance)
+         |> push_event("terminal_theme", %{mode: "#{appearance.palette}-#{appearance.mode}"})
+         |> push_event("set_palette", %{palette: palette})}
     end
   end
 
@@ -3826,6 +3847,7 @@ defmodule MarsadWeb.DesktopLive do
         phx-key="k"
         phx-ctrl
         data-theme={@appearance.mode}
+        data-palette={@appearance.palette}
         style={"--marsad-accent: #{@appearance.hex}; --marsad-accent-ink: #{@appearance.ink}"}
         class="marsad-desktop relative flex h-full w-full flex-col text-base-content"
       >
@@ -4102,7 +4124,7 @@ defmodule MarsadWeb.DesktopLive do
                       phx-update="ignore"
                       data-window-id={w.id}
                       data-prompt={Terminal.demo_prompt()}
-                      data-theme-mode={@appearance.mode}
+                      data-theme-mode={"#{@appearance.palette}-#{@appearance.mode}"}
                       class="marsad-terminal-wrap min-h-[280px] w-full flex-1"
                     />
                   <% w.app == "servers" -> %>
@@ -4387,7 +4409,7 @@ defmodule MarsadWeb.DesktopLive do
             <h4 class="text-sm font-bold">Appearance</h4>
             <span class="ml-auto flex items-center gap-1.5 font-mono text-[11px] text-base-content/50">
               <span class="size-2 rounded-full" style={"background: #{@appearance.hex}"}></span>
-              {@appearance.accent} · {@appearance.mode}
+              {@appearance.palette} · {@appearance.accent} · {@appearance.mode}
             </span>
           </header>
 
@@ -4433,6 +4455,50 @@ defmodule MarsadWeb.DesktopLive do
                   <.icon name="hero-moon" class="size-3.5" /> Dark
                 </button>
               </div>
+            </div>
+
+            <%!-- Palette --%>
+            <div>
+              <p class="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-base-content/40">
+                Palette
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  :for={{key, meta} <- Settings.palettes()}
+                  id={"palette-#{key}"}
+                  type="button"
+                  phx-click="set-palette"
+                  phx-value-palette={key}
+                  aria-pressed={to_string(@appearance.palette == key)}
+                  title={meta.name}
+                  class={[
+                    "flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
+                    @appearance.palette == key &&
+                      "acc-border border-2 bg-base-content/[0.04]",
+                    @appearance.palette != key &&
+                      "border-base-content/10 bg-base-100 hover:border-base-content/20"
+                  ]}
+                >
+                  <span
+                    class="relative flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-black/15"
+                    style={"background: linear-gradient(135deg, #{meta.light} 0 55%, #{meta.dark} 55% 100%)"}
+                  >
+                    <span
+                      class="size-2 rounded-full ring-1 ring-black/10"
+                      style={"background-color: #{meta.swatch}"}
+                    ></span>
+                  </span>
+                  <span class="font-medium">{meta.name}</span>
+                  <.icon
+                    :if={@appearance.palette == key}
+                    name="hero-check"
+                    class="size-3.5"
+                  />
+                </button>
+              </div>
+              <p class="mt-1.5 text-[11px] text-base-content/45">
+                Surface tint for both modes; picking a palette also adopts its accent.
+              </p>
             </div>
 
             <%!-- Accent --%>

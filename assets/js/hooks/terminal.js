@@ -73,6 +73,14 @@ const TERMINAL_THEMES = {
     brightWhite: "#1E293B",
   },
 };
+
+// Theme keys are "#{palette}-#{mode}" (e.g. "dune-dark"); palettes without
+// a dedicated terminal theme fall back to the plain mode theme.
+const terminalThemeFor = (key) =>
+  TERMINAL_THEMES[key] ||
+  TERMINAL_THEMES[(key || "").split("-").pop()] ||
+  TERMINAL_THEMES.dark;
+
 export const XtermTerminal = {
   async mounted() {
     this.lineBuffer = "";
@@ -111,7 +119,7 @@ export const XtermTerminal = {
     });
     this.handleEvent("terminal_theme", ({ mode }) => {
       this._pendingTheme = mode;
-      if (this.term && TERMINAL_THEMES[mode]) this.term.options.theme = TERMINAL_THEMES[mode];
+      if (this.term) this.term.options.theme = terminalThemeFor(mode);
     });
     this.handleEvent("terminal_mode", ({ mode, window_id }) => {
       if (window_id && window_id !== this.windowId) return;
@@ -141,7 +149,7 @@ export const XtermTerminal = {
       allowBold: true,
       drawBoldTextInBrightColors: true,
       minimumContrastRatio: 4.5,
-      theme: TERMINAL_THEMES[this.el.dataset.themeMode] || TERMINAL_THEMES.dark,
+      theme: terminalThemeFor(this.el.dataset.themeMode),
       scrollback: 8000,
       allowTransparency: true,
       convertEol: false,
@@ -158,8 +166,8 @@ export const XtermTerminal = {
     // Initial fit may fail if the tab is initially hidden; retry shortly.
     this.scheduleFit();
     this.pushEvent("terminal_resize", { cols: this.term.cols, rows: this.term.rows, window_id: this.windowId });
-    if (this._pendingTheme && TERMINAL_THEMES[this._pendingTheme]) {
-      this.term.options.theme = TERMINAL_THEMES[this._pendingTheme];
+    if (this._pendingTheme) {
+      this.term.options.theme = terminalThemeFor(this._pendingTheme);
     }
     for (const data of this._pendingOutput) {
       this._outputHandler({ data, window_id: this.windowId });

@@ -32,6 +32,18 @@
         window.addEventListener("storage", (e) => e.key === "phx:theme" && setTheme(e.newValue || "system"));
         window.addEventListener("phx:set-theme", (e) => setTheme(e.target.dataset.phxTheme));
 
+        // Palette (surface tint family, orthogonal to light/dark mode).
+        const setPalette = (palette) => {
+          const value = palette || "slate";
+          localStorage.setItem("phx:palette", value);
+          document.documentElement.setAttribute("data-palette", value);
+        };
+        if (!document.documentElement.hasAttribute("data-palette")) {
+          setPalette(localStorage.getItem("phx:palette") || "slate");
+        }
+        window.addEventListener("storage", (e) => e.key === "phx:palette" && setPalette(e.newValue || "slate"));
+        window.addEventListener("phx:set-palette", (e) => setPalette(e.target.dataset.phxPalette));
+
         matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
           if (document.documentElement.getAttribute("data-theme-source") === "system") {
             document.documentElement.setAttribute("data-theme", systemTheme());
