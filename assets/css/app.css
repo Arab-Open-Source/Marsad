@@ -110,92 +110,112 @@
    Suggested accent (set by the picker): amber. */
 :root[data-palette="dune"],
 .marsad-desktop[data-palette="dune"] {
-  --color-base-100: oklch(99% 0.008 82);
-  --color-base-200: oklch(96.5% 0.012 85);
-  --color-base-300: oklch(92% 0.017 85);
-  --color-base-content: oklch(26% 0.018 72);
-  --color-primary: oklch(52% 0.155 58);
+  --color-base-100: oklch(98.5% 0.018 85);
+  --color-base-200: oklch(94.5% 0.028 88);
+  --color-base-300: oklch(89% 0.035 88);
+  --color-base-content: oklch(25% 0.025 70);
+  --color-primary: oklch(50% 0.17 58);
   --color-primary-content: oklch(99% 0.01 85);
-  --color-secondary: oklch(56% 0.035 75);
+  --color-secondary: oklch(55% 0.045 80);
   --color-secondary-content: oklch(99% 0.005 85);
-  --color-accent: oklch(62% 0.17 70);
+  --color-accent: oklch(60% 0.19 70);
   --color-accent-content: oklch(24% 0.06 70);
-  --color-neutral: oklch(40% 0.02 75);
-  --color-neutral-content: oklch(97% 0.008 85);
+  --color-neutral: oklch(38% 0.025 75);
+  --color-neutral-content: oklch(97% 0.01 85);
 }
 
 :root[data-palette="dune"][data-theme="dark"],
 .marsad-desktop[data-palette="dune"][data-theme="dark"] {
-  --color-base-100: oklch(19% 0.012 78);
-  --color-base-200: oklch(15.5% 0.01 78);
-  --color-base-300: oklch(12% 0.008 78);
-  --color-base-content: oklch(95% 0.015 85);
-  --color-primary: oklch(65% 0.16 68);
+  --color-base-100: oklch(20% 0.028 75);
+  --color-base-200: oklch(16% 0.022 75);
+  --color-base-300: oklch(12% 0.016 75);
+  --color-base-content: oklch(94% 0.025 88);
+  --color-primary: oklch(66% 0.17 68);
   --color-primary-content: oklch(20% 0.05 65);
-  --color-secondary: oklch(46% 0.035 80);
+  --color-secondary: oklch(48% 0.04 80);
   --color-secondary-content: oklch(97% 0.01 85);
-  --color-accent: oklch(70% 0.17 75);
+  --color-accent: oklch(72% 0.18 75);
   --color-accent-content: oklch(20% 0.06 70);
-  --color-neutral: oklch(24% 0.012 78);
-  --color-neutral-content: oklch(95% 0.01 85);
+  --color-neutral: oklch(26% 0.018 75);
+  --color-neutral-content: oklch(95% 0.012 85);
 }
 
 .marsad-desktop[data-palette="dune"] {
   background:
     radial-gradient(
       720px 340px at 50% -8%,
-      color-mix(in srgb, var(--marsad-accent, #b45309) 10%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #b45309) 12%, transparent),
       transparent 65%
     ),
-    linear-gradient(180deg, #fbf4e6 0%, #f3e9d7 100%);
+    linear-gradient(180deg, #faf0dc 0%, #f0e2c4 100%);
 }
 
 .marsad-desktop[data-palette="dune"][data-theme="dark"] {
   background:
     radial-gradient(
       720px 340px at 50% -8%,
-      color-mix(in srgb, var(--marsad-accent, #b45309) 10%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #b45309) 12%, transparent),
       transparent 65%
     ),
     radial-gradient(
       560px 300px at 8% 108%,
-      color-mix(in srgb, var(--marsad-accent, #b45309) 6%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #b45309) 8%, transparent),
       transparent 65%
     ),
-    linear-gradient(180deg, #171310 0%, #211a14 100%);
+    linear-gradient(180deg, #1e150d 0%, #2a1e12 100%);
+}
+
+.marsad-desktop[data-palette="dune"] .marsad-glass {
+  background: rgba(255, 250, 238, 0.62);
+  border-color: rgba(120, 53, 15, 0.14);
+}
+
+.marsad-desktop[data-palette="dune"] .marsad-glass-strong {
+  background: rgba(255, 250, 238, 0.85);
+  border-color: rgba(120, 53, 15, 0.16);
+}
+
+.marsad-desktop[data-palette="dune"][data-theme="dark"] .marsad-glass {
+  background: rgba(38, 28, 18, 0.62);
+  border-color: rgba(245, 158, 11, 0.18);
+}
+
+.marsad-desktop[data-palette="dune"][data-theme="dark"] .marsad-glass-strong {
+  background: rgba(28, 20, 13, 0.88);
+  border-color: rgba(245, 158, 11, 0.2);
 }
 
 /* Palette: Forest — green-tinted surfaces, deep emerald primary.
    Suggested accent (set by the picker): emerald. */
 :root[data-palette="forest"],
 .marsad-desktop[data-palette="forest"] {
-  --color-base-100: oklch(99% 0.006 165);
-  --color-base-200: oklch(96% 0.01 168);
-  --color-base-300: oklch(92% 0.014 168);
-  --color-base-content: oklch(21% 0.018 172);
-  --color-primary: oklch(50% 0.13 168);
+  --color-base-100: oklch(98.5% 0.012 170);
+  --color-base-200: oklch(94.5% 0.022 172);
+  --color-base-300: oklch(89% 0.03 172);
+  --color-base-content: oklch(20% 0.025 175);
+  --color-primary: oklch(48% 0.14 168);
   --color-primary-content: oklch(99% 0.008 165);
-  --color-secondary: oklch(55% 0.03 175);
+  --color-secondary: oklch(54% 0.04 180);
   --color-secondary-content: oklch(99% 0.004 165);
-  --color-accent: oklch(58% 0.14 168);
+  --color-accent: oklch(56% 0.15 168);
   --color-accent-content: oklch(99% 0.008 165);
-  --color-neutral: oklch(42% 0.018 172);
-  --color-neutral-content: oklch(97% 0.006 165);
+  --color-neutral: oklch(38% 0.025 175);
+  --color-neutral-content: oklch(97% 0.008 165);
 }
 
 :root[data-palette="forest"][data-theme="dark"],
 .marsad-desktop[data-palette="forest"][data-theme="dark"] {
-  --color-base-100: oklch(17% 0.012 168);
-  --color-base-200: oklch(13.5% 0.01 168);
-  --color-base-300: oklch(10.5% 0.008 168);
-  --color-base-content: oklch(96% 0.01 165);
-  --color-primary: oklch(62% 0.14 168);
+  --color-base-100: oklch(17% 0.03 168);
+  --color-base-200: oklch(13.5% 0.024 168);
+  --color-base-300: oklch(10% 0.018 168);
+  --color-base-content: oklch(95% 0.02 165);
+  --color-primary: oklch(62% 0.15 168);
   --color-primary-content: oklch(14% 0.04 168);
-  --color-secondary: oklch(45% 0.03 175);
+  --color-secondary: oklch(44% 0.035 180);
   --color-secondary-content: oklch(96% 0.008 165);
-  --color-accent: oklch(68% 0.15 168);
+  --color-accent: oklch(68% 0.16 168);
   --color-accent-content: oklch(14% 0.04 168);
-  --color-neutral: oklch(23% 0.012 168);
+  --color-neutral: oklch(22% 0.02 168);
   --color-neutral-content: oklch(96% 0.008 165);
 }
 
@@ -203,58 +223,78 @@
   background:
     radial-gradient(
       720px 340px at 50% -8%,
-      color-mix(in srgb, var(--marsad-accent, #047857) 10%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #047857) 12%, transparent),
       transparent 65%
     ),
-    linear-gradient(180deg, #f3f9f5 0%, #e6f0e9 100%);
+    linear-gradient(180deg, #edf7f0 0%, #dcefe2 100%);
 }
 
 .marsad-desktop[data-palette="forest"][data-theme="dark"] {
   background:
     radial-gradient(
       720px 340px at 50% -8%,
-      color-mix(in srgb, var(--marsad-accent, #047857) 10%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #047857) 12%, transparent),
       transparent 65%
     ),
     radial-gradient(
       560px 300px at 8% 108%,
-      color-mix(in srgb, var(--marsad-accent, #047857) 6%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #047857) 8%, transparent),
       transparent 65%
     ),
-    linear-gradient(180deg, #0b1511 0%, #101d16 100%);
+    linear-gradient(180deg, #07130d 0%, #0d2016 100%);
+}
+
+.marsad-desktop[data-palette="forest"] .marsad-glass {
+  background: rgba(244, 253, 248, 0.62);
+  border-color: rgba(4, 47, 46, 0.14);
+}
+
+.marsad-desktop[data-palette="forest"] .marsad-glass-strong {
+  background: rgba(244, 253, 248, 0.85);
+  border-color: rgba(4, 47, 46, 0.16);
+}
+
+.marsad-desktop[data-palette="forest"][data-theme="dark"] .marsad-glass {
+  background: rgba(10, 26, 18, 0.62);
+  border-color: rgba(52, 211, 153, 0.18);
+}
+
+.marsad-desktop[data-palette="forest"][data-theme="dark"] .marsad-glass-strong {
+  background: rgba(8, 20, 14, 0.88);
+  border-color: rgba(52, 211, 153, 0.2);
 }
 
 /* Palette: Nebula — violet-tinted surfaces, violet primary.
    Suggested accent (set by the picker): violet. */
 :root[data-palette="nebula"],
 .marsad-desktop[data-palette="nebula"] {
-  --color-base-100: oklch(99% 0.006 292);
-  --color-base-200: oklch(96% 0.009 292);
-  --color-base-300: oklch(92% 0.014 292);
-  --color-base-content: oklch(22% 0.016 292);
-  --color-primary: oklch(52% 0.2 292);
+  --color-base-100: oklch(98.5% 0.012 295);
+  --color-base-200: oklch(94.5% 0.022 295);
+  --color-base-300: oklch(89% 0.032 295);
+  --color-base-content: oklch(21% 0.022 292);
+  --color-primary: oklch(50% 0.22 292);
   --color-primary-content: oklch(99% 0.006 292);
-  --color-secondary: oklch(55% 0.03 292);
+  --color-secondary: oklch(54% 0.04 292);
   --color-secondary-content: oklch(99% 0.004 292);
-  --color-accent: oklch(58% 0.2 292);
+  --color-accent: oklch(56% 0.21 292);
   --color-accent-content: oklch(99% 0.006 292);
-  --color-neutral: oklch(42% 0.018 292);
+  --color-neutral: oklch(38% 0.025 292);
   --color-neutral-content: oklch(97% 0.006 292);
 }
 
 :root[data-palette="nebula"][data-theme="dark"],
 .marsad-desktop[data-palette="nebula"][data-theme="dark"] {
-  --color-base-100: oklch(16.5% 0.014 288);
-  --color-base-200: oklch(13% 0.012 288);
-  --color-base-300: oklch(10% 0.01 288);
-  --color-base-content: oklch(96% 0.008 288);
-  --color-primary: oklch(66% 0.19 295);
+  --color-base-100: oklch(16% 0.035 288);
+  --color-base-200: oklch(12.5% 0.028 288);
+  --color-base-300: oklch(9.5% 0.02 288);
+  --color-base-content: oklch(96% 0.012 288);
+  --color-primary: oklch(67% 0.2 298);
   --color-primary-content: oklch(18% 0.05 292);
-  --color-secondary: oklch(45% 0.03 292);
+  --color-secondary: oklch(44% 0.035 292);
   --color-secondary-content: oklch(96% 0.006 288);
-  --color-accent: oklch(72% 0.18 298);
+  --color-accent: oklch(73% 0.19 302);
   --color-accent-content: oklch(18% 0.05 292);
-  --color-neutral: oklch(23% 0.012 288);
+  --color-neutral: oklch(22% 0.02 288);
   --color-neutral-content: oklch(96% 0.006 288);
 }
 
@@ -262,25 +302,45 @@
   background:
     radial-gradient(
       720px 340px at 50% -8%,
-      color-mix(in srgb, var(--marsad-accent, #6d28d9) 10%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #6d28d9) 12%, transparent),
       transparent 65%
     ),
-    linear-gradient(180deg, #f8f6ff 0%, #efeafc 100%);
+    linear-gradient(180deg, #f1edff 0%, #e4dbfb 100%);
 }
 
 .marsad-desktop[data-palette="nebula"][data-theme="dark"] {
   background:
     radial-gradient(
       720px 340px at 50% -8%,
-      color-mix(in srgb, var(--marsad-accent, #6d28d9) 12%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #6d28d9) 14%, transparent),
       transparent 65%
     ),
     radial-gradient(
       560px 300px at 8% 108%,
-      color-mix(in srgb, var(--marsad-accent, #6d28d9) 7%, transparent),
+      color-mix(in srgb, var(--marsad-accent, #6d28d9) 9%, transparent),
       transparent 65%
     ),
-    linear-gradient(180deg, #130e22 0%, #1a1230 100%);
+    linear-gradient(180deg, #120b26 0%, #1d1238 100%);
+}
+
+.marsad-desktop[data-palette="nebula"] .marsad-glass {
+  background: rgba(248, 245, 255, 0.62);
+  border-color: rgba(76, 29, 149, 0.14);
+}
+
+.marsad-desktop[data-palette="nebula"] .marsad-glass-strong {
+  background: rgba(248, 245, 255, 0.85);
+  border-color: rgba(76, 29, 149, 0.16);
+}
+
+.marsad-desktop[data-palette="nebula"][data-theme="dark"] .marsad-glass {
+  background: rgba(24, 16, 44, 0.62);
+  border-color: rgba(167, 139, 250, 0.2);
+}
+
+.marsad-desktop[data-palette="nebula"][data-theme="dark"] .marsad-glass-strong {
+  background: rgba(18, 12, 36, 0.88);
+  border-color: rgba(167, 139, 250, 0.22);
 }
 
 /* Add variants based on LiveView classes */
