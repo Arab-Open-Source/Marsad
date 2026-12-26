@@ -741,8 +741,8 @@ defmodule MarsadWeb.DesktopLive do
 
     {:noreply,
      socket
-     |> fetch_metrics_async(sid)
-     |> fetch_top_procs_async(sid)}
+     |> fetch_metrics_async(sid, true)
+     |> fetch_top_procs_async(sid, true)}
   end
 
   def handle_event("monitor-proc-sort", %{"sort" => sort}, socket) do
@@ -2150,44 +2150,8 @@ defmodule MarsadWeb.DesktopLive do
   end
 
   def handle_info({:metrics_result, sid, result}, socket) do
-    # Persist snapshot for history (ignore errors, e.g., DB locked)
-    case result do
-      {:ok, snap} ->
-        try do
-          Marsad.Metrics.create_snapshot(%{
-            server_id: sid,
-            load1: snap.load1,
-            load5: snap.load5,
-            load15: snap.load15,
-            cores: snap.cores,
-            mem_total_mb: snap.mem_total_mb,
-            mem_used_mb: snap.mem_used_mb,
-            disk_total_mb: snap.disk_total_mb,
-            disk_used_mb: snap.disk_used_mb,
-            disk_pct: snap.disk_pct,
-            disks: Jason.encode!(Map.get(snap, :disks, [])),
-            cpu_per_core: Jason.encode!(Map.get(snap, :cpu_per_core, [])),
-            net_rx_mb: Map.get(snap, :net_rx_mb),
-            net_tx_mb: Map.get(snap, :net_tx_mb),
-            swap_total_mb: Map.get(snap, :swap_total_mb),
-            swap_used_mb: Map.get(snap, :swap_used_mb),
-            disk_read_mb: Map.get(snap, :disk_read_mb),
-            disk_write_mb: Map.get(snap, :disk_write_mb)
-          })
-        rescue
-          _ -> :ok
-        catch
-          _, _ -> :ok
-        end
-
-        # Fold aged snapshots into hourly rollups occasionally (1% chance)
-        if :rand.uniform(100) == 1 do
-          Task.start(fn -> Marsad.Metrics.rollup_and_prune() end)
-        end
-
-      _ ->
-        :ok
-    end
+    # Snapshot persistence now lives in Marsad.Metrics.Fetcher (the
+    # singleflight fetch owner) — cached results must not re-persist.
 
     # Refresh both charts (mode- and duration-aware) with the new snapshot.
     socket =
@@ -3472,24 +3436,26 @@ defmodule MarsadWeb.DesktopLive do
 
   defp monitor_open?(socket), do: Enum.any?(socket.assigns.windows, &(&1.app == "monitor"))
 
-  defp fetch_metrics_async(socket, nil), do: socket
+  # SSH metric fetches go through Metrics.Fetcher (singleflight + TTL
+  # cache shared by every tab); TTL tracks the configured poll interval.
+  defp metrics_ttl(socket) do
+    interval = Map.get(socket.assigns, :metrics_interval, @metrics_interval)
+    max(interval - 1000, 4000)
+  end
 
-  defp fetch_metrics_async(%{assigns: %{metrics_loading: sid}} = socket, sid), do: socket
+  defp fetch_metrics_async(socket, sid, force \\ false)
 
-  defp fetch_metrics_async(socket, sid) do
+  defp fetch_metrics_async(socket, nil, _force), do: socket
+
+  defp fetch_metrics_async(%{assigns: %{metrics_loading: sid}} = socket, sid, _force),
+    do: socket
+
+  defp fetch_metrics_async(socket, sid, force) do
     pid = self()
+    ttl = metrics_ttl(socket)
 
     Task.start(fn ->
-      result =
-        try do
-          Marsad.Fleet.SysInfo.fetch(sid)
-        rescue
-          e -> {:error, e}
-        catch
-          :exit, reason -> {:error, reason}
-        end
-
-      send(pid, {:metrics_result, sid, result})
+      send(pid, {:metrics_result, sid, Marsad.Metrics.Fetcher.fetch_snapshot(sid, ttl, force)})
     end)
 
     socket
@@ -3497,24 +3463,19 @@ defmodule MarsadWeb.DesktopLive do
     |> assign(:metrics, Map.put_new(socket.assigns.metrics, sid, :loading))
   end
 
-  defp fetch_top_procs_async(socket, nil), do: socket
+  defp fetch_top_procs_async(socket, sid, force \\ false)
 
-  defp fetch_top_procs_async(%{assigns: %{top_procs_loading: sid}} = socket, sid), do: socket
+  defp fetch_top_procs_async(socket, nil, _force), do: socket
 
-  defp fetch_top_procs_async(socket, sid) do
+  defp fetch_top_procs_async(%{assigns: %{top_procs_loading: sid}} = socket, sid, _force),
+    do: socket
+
+  defp fetch_top_procs_async(socket, sid, force) do
     pid = self()
+    ttl = metrics_ttl(socket)
 
     Task.start(fn ->
-      result =
-        try do
-          Marsad.Fleet.SysInfo.top_processes(sid)
-        rescue
-          e -> {:error, e}
-        catch
-          :exit, reason -> {:error, reason}
-        end
-
-      send(pid, {:top_procs_result, sid, result})
+      send(pid, {:top_procs_result, sid, Marsad.Metrics.Fetcher.fetch_procs(sid, ttl, force)})
     end)
 
     socket
