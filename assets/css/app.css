@@ -224,6 +224,65 @@
     linear-gradient(180deg, #0b1511 0%, #101d16 100%);
 }
 
+/* Palette: Nebula — violet-tinted surfaces, violet primary.
+   Suggested accent (set by the picker): violet. */
+:root[data-palette="nebula"],
+.marsad-desktop[data-palette="nebula"] {
+  --color-base-100: oklch(99% 0.006 292);
+  --color-base-200: oklch(96% 0.009 292);
+  --color-base-300: oklch(92% 0.014 292);
+  --color-base-content: oklch(22% 0.016 292);
+  --color-primary: oklch(52% 0.2 292);
+  --color-primary-content: oklch(99% 0.006 292);
+  --color-secondary: oklch(55% 0.03 292);
+  --color-secondary-content: oklch(99% 0.004 292);
+  --color-accent: oklch(58% 0.2 292);
+  --color-accent-content: oklch(99% 0.006 292);
+  --color-neutral: oklch(42% 0.018 292);
+  --color-neutral-content: oklch(97% 0.006 292);
+}
+
+:root[data-palette="nebula"][data-theme="dark"],
+.marsad-desktop[data-palette="nebula"][data-theme="dark"] {
+  --color-base-100: oklch(16.5% 0.014 288);
+  --color-base-200: oklch(13% 0.012 288);
+  --color-base-300: oklch(10% 0.01 288);
+  --color-base-content: oklch(96% 0.008 288);
+  --color-primary: oklch(66% 0.19 295);
+  --color-primary-content: oklch(18% 0.05 292);
+  --color-secondary: oklch(45% 0.03 292);
+  --color-secondary-content: oklch(96% 0.006 288);
+  --color-accent: oklch(72% 0.18 298);
+  --color-accent-content: oklch(18% 0.05 292);
+  --color-neutral: oklch(23% 0.012 288);
+  --color-neutral-content: oklch(96% 0.006 288);
+}
+
+.marsad-desktop[data-palette="nebula"] {
+  background:
+    radial-gradient(
+      720px 340px at 50% -8%,
+      color-mix(in srgb, var(--marsad-accent, #6d28d9) 10%, transparent),
+      transparent 65%
+    ),
+    linear-gradient(180deg, #f8f6ff 0%, #efeafc 100%);
+}
+
+.marsad-desktop[data-palette="nebula"][data-theme="dark"] {
+  background:
+    radial-gradient(
+      720px 340px at 50% -8%,
+      color-mix(in srgb, var(--marsad-accent, #6d28d9) 12%, transparent),
+      transparent 65%
+    ),
+    radial-gradient(
+      560px 300px at 8% 108%,
+      color-mix(in srgb, var(--marsad-accent, #6d28d9) 7%, transparent),
+      transparent 65%
+    ),
+    linear-gradient(180deg, #130e22 0%, #1a1230 100%);
+}
+
 /* Add variants based on LiveView classes */
 @custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
 @custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
