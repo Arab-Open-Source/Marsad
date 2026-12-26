@@ -17,11 +17,7 @@ defmodule MarsadWeb.OverviewLive do
     audits =
       Repo.all(from a in AuditLog, order_by: [desc: a.inserted_at], limit: 8, preload: :server)
 
-    latest =
-      Map.new(
-        for server <- servers,
-            do: {server.id, Metrics.list_snapshots(server.id, limit: 1) |> List.first()}
-      )
+    latest = Metrics.latest_snapshots(Enum.map(servers, & &1.id))
 
     summary = %{
       total: length(servers),

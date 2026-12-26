@@ -48,6 +48,35 @@ defmodule Marsad.Metrics do
     |> Repo.all()
   end
 
+  @doc """
+  Latest snapshot per server for a whole fleet in ONE query
+  (max id per server joined back), as `%{server_id => snapshot}`.
+  Servers without snapshots are absent from the map.
+  """
+  def latest_snapshots(server_ids) when is_list(server_ids) do
+    if server_ids == [] do
+      %{}
+    else
+      latest_ids =
+        from s in Snapshot,
+          where: s.server_id in ^server_ids,
+          group_by: s.server_id,
+          select: %{server_id: s.server_id, max_id: max(s.id)}
+
+      query =
+        from s in Snapshot,
+          join: m in subquery(latest_ids),
+          on: s.id == m.max_id,
+          select: s
+
+      query
+      |> Repo.all()
+      |> Map.new(&{&1.server_id, &1})
+    end
+  end
+
+  def latest_snapshots(_), do: %{}
+
   @doc "Most recent snapshot for a server, or nil when none exists."
   def latest_snapshot(server_id) do
     Snapshot
