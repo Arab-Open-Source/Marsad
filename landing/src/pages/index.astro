@@ -36,7 +36,7 @@ const shot = (name: string) => `${base}/shots/${name}.webp`;
           <span class="ar" lang="ar">مرصد</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
-          <a href="#features">Features</a>
+          <a href="#control">Control</a>
           <a href="#screenshots">Screenshots</a>
           <a href="#quick-start">Quick start</a>
         </nav>
@@ -58,11 +58,11 @@ const shot = (name: string) => `${base}/shots/${name}.webp`;
       <div class="hero container">
         <div class="hero-grid">
           <div>
-            <h1>Every server.<br />One watchtower.</h1>
+            <h1>Control every server<br />from your browser.</h1>
             <p class="lede">
-              Marsad is a self-hosted SSH fleet console — a real terminal, file
-              explorer, live metrics, Docker, systemd, nginx and runbooks,
-              all in one browser desktop.
+              Marsad is a self-hosted control plane for Linux fleets — a real
+              SSH terminal, SFTP file explorer, Docker and database control,
+              and systemd service management, in one browser desktop.
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href={repo} target="_blank" rel="noopener">
@@ -95,36 +95,110 @@ const shot = (name: string) => `${base}/shots/${name}.webp`;
         </div>
       </div>
 
-      <!-- Features -->
-      <section id="features" class="container reveal">
-        <h2 class="section-title">Everything an operator touches, in one place</h2>
+      <!-- Control plane -->
+      <section id="control" class="container reveal">
+        <h2 class="section-title">Full control, not just monitoring</h2>
         <p class="section-sub">
-          No pile of terminal windows, SFTP clients and monitoring tabs.
-          Marsad keeps one supervised SSH session per server, so actions are
-          instant and every one of them is recorded.
+          Dashboards show you charts. Marsad lets you act — every panel below
+          executes real commands over SSH on the target server.
         </p>
-        <div class="features">
-          <article class="card">
-            <span class="icon">
+        <div class="control-list">
+          <div class="control-row">
+            <span class="control-num">01</span>
+            <span class="control-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>
             </span>
-            <h3>Real PTY terminal</h3>
-            <p>
-              One persistent interactive shell per window — vim, nano, top,
-              pipes and job control all work natively over SSH.
-            </p>
-          </article>
-          <article class="card">
-            <span class="icon">
+            <div>
+              <h3>Terminal</h3>
+              <p class="control-desc">
+                A real PTY shell in every window — full job control, live
+                resize and scrollback. Vim, nano, top and htop run exactly
+                like a local terminal.
+              </p>
+            </div>
+            <div class="control-verbs">
+              <span class="verb">vim</span><span class="verb">top</span><span class="verb">pipes</span><span class="verb">Ctrl+C copy</span>
+            </div>
+          </div>
+          <div class="control-row">
+            <span class="control-num">02</span>
+            <span class="control-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
             </span>
-            <h3>SFTP file explorer</h3>
-            <p>
-              Browse and edit remote files, upload up to 50&nbsp;MB, and search
-              with a query language: phrases, exclusions, extensions, sizes,
-              depth.
-            </p>
-          </article>
+            <div>
+              <h3>Files</h3>
+              <p class="control-desc">
+                SFTP explorer with breadcrumbs, syntax-highlighted preview
+                and inline editing, uploads up to 50&nbsp;MB per file — plus a
+                search query language with ext:, size: and depth: filters.
+              </p>
+            </div>
+            <div class="control-verbs">
+              <span class="verb">Search</span><span class="verb">Edit</span><span class="verb">Upload</span><span class="verb">Preview</span><span class="verb">Delete</span>
+            </div>
+          </div>
+          <div class="control-row">
+            <span class="control-num">03</span>
+            <span class="control-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m12 12 8-4.5M12 12 4 7.5M12 12v9"/></svg>
+            </span>
+            <div>
+              <h3>Docker</h3>
+              <p class="control-desc">
+                Containers with plain-language status and health, live stats,
+                filtered logs with download, full inspection, image pruning —
+                and Compose stacks with per-service restart.
+              </p>
+            </div>
+            <div class="control-verbs">
+              <span class="verb">Start</span><span class="verb">Stop</span><span class="verb">Restart</span><span class="verb">Remove</span><span class="verb">Logs</span><span class="verb">Stats</span><span class="verb">Inspect</span><span class="verb">Prune</span>
+            </div>
+          </div>
+          <div class="control-row">
+            <span class="control-num">04</span>
+            <span class="control-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+            </span>
+            <div>
+              <h3>Databases</h3>
+              <p class="control-desc">
+                Engines on the host or in containers — PostgreSQL, MySQL /
+                MariaDB and SQLite files. Browse tables, inspect schemas,
+                restart database services and terminate idle connections.
+              </p>
+            </div>
+            <div class="control-verbs">
+              <span class="verb">Browse tables</span><span class="verb">Schema</span><span class="verb">Restart service</span><span class="verb">Kill idle conns</span>
+            </div>
+          </div>
+          <div class="control-row">
+            <span class="control-num">05</span>
+            <span class="control-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+            </span>
+            <div>
+              <h3>Systemd</h3>
+              <p class="control-desc">
+                Every unit on the box — filter by state, sort, start, stop and
+                restart, read the last 200 journal lines, and edit unit files
+                with automatic daemon-reload on save.
+              </p>
+            </div>
+            <div class="control-verbs">
+              <span class="verb">Start</span><span class="verb">Stop</span><span class="verb">Restart</span><span class="verb">Journal</span><span class="verb">Edit unit</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section id="features" class="container reveal">
+        <h2 class="section-title">And the toolkit around it</h2>
+        <p class="section-sub">
+          Monitoring, automation and reporting wrapped around the control
+          panels above — with one supervised SSH session per server underneath.
+        </p>
+        <div class="features">
           <article class="card">
             <span class="icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="M8 16v-5M12 16V8M16 16v-8M20 16v-6"/></svg>
@@ -137,32 +211,54 @@ const shot = (name: string) => `${base}/shots/${name}.webp`;
           </article>
           <article class="card">
             <span class="icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m12 12 8-4.5M12 12 4 7.5M12 12v9"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17M12 3c2.7 3.4 2.7 14.6 0 18M12 3c-2.7 3.4-2.7 14.6 0 18"/></svg>
             </span>
-            <h3>Docker &amp; databases</h3>
+            <h3>Nginx &amp; SSL expiry</h3>
             <p>
-              Containers, images and Compose stacks, plus a database panel
-              for host and Docker engines — stats, logs and inspection.
-            </p>
-          </article>
-          <article class="card">
-            <span class="icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
-            </span>
-            <h3>Systemd &amp; Nginx</h3>
-            <p>
-              Start, stop, restart and inspect services and unit files;
-              reload nginx, browse its config and watch SSL expiry dates.
+              Config test, reload and restart, full config browsing under
+              /etc/nginx, error logs — plus certificate expiry warnings
+              parsed from every HTTPS vhost.
             </p>
           </article>
           <article class="card">
             <span class="icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5 13h5l-1 8 8-10h-5l1-8Z"/></svg>
             </span>
-            <h3>Runbooks &amp; command palette</h3>
+            <h3>Runbooks</h3>
             <p>
-              Save commands with variables and run them across servers in
-              parallel. Ctrl+K jumps to any app, server or runbook.
+              Save commands with {"{{variables}}"} and run them across servers
+              in parallel, with per-server results streamed back.
+            </p>
+          </article>
+          <article class="card">
+            <span class="icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+            </span>
+            <h3>Audit timeline</h3>
+            <p>
+              Every action — container restarts, file edits, runbook runs —
+              recorded fleet-wide and searchable by server, result or text.
+            </p>
+          </article>
+          <article class="card">
+            <span class="icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
+            </span>
+            <h3>Reports &amp; scheduled email</h3>
+            <p>
+              Fleet health reports with CSV download, print-to-PDF and
+              scheduled email delivery on your own cron-like cadence.
+            </p>
+          </article>
+          <article class="card">
+            <span class="icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            </span>
+            <h3>Command palette &amp; themes</h3>
+            <p>
+              Ctrl+K jumps to any app, server or runbook. Four surface
+              palettes, light and dark modes, six accents — set once,
+              remembered everywhere.
             </p>
           </article>
         </div>
