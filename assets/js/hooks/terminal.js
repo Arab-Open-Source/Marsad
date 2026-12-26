@@ -274,10 +274,15 @@ export const XtermTerminal = {
       }
     });
 
-    const [{ Terminal }, { FitAddon }] = await Promise.all([
+    // @xterm/* are CommonJS packages: in the split chunk they surface as
+    // `default` exports (the static-import named bindings no longer exist),
+    // so resolve the classes defensively from either shape.
+    const [xtermMod, fitMod] = await Promise.all([
       import("@xterm/xterm"),
       import("@xterm/addon-fit"),
     ]);
+    const Terminal = xtermMod.Terminal || xtermMod.default?.Terminal || xtermMod.default;
+    const FitAddon = fitMod.FitAddon || fitMod.default?.FitAddon || fitMod.default;
     if (this._destroyed) return;
 
     this.term = new Terminal({
