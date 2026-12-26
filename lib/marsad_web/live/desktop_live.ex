@@ -3877,42 +3877,64 @@ defmodule MarsadWeb.DesktopLive do
 
         <div class="flex min-h-0 flex-1">
           <%!-- Dock --%>
-          <nav
-            id="desktop-icons"
-            aria-label="Applications"
-            class="marsad-glass z-30 m-3 flex w-[92px] flex-col items-center gap-1.5 overflow-y-auto rounded-2xl p-2.5"
+          <div
+            id="desktop-dock"
+            class="marsad-glass z-30 m-3 flex w-[88px] shrink-0 flex-col overflow-hidden rounded-2xl shadow-lg"
           >
-            <button
-              :for={{app, idx} <- Enum.with_index(@apps)}
-              id={"icon-#{app.id}"}
-              phx-click="open-app"
-              phx-value-app={app.id}
-              class="marsad-icon-in group flex w-full cursor-pointer flex-col items-center gap-1.5 rounded-xl p-2.5 transition-all duration-200 hover:bg-base-content/10 active:scale-95"
-              style={"animation-delay: #{idx * 70}ms"}
-              title={app.desc}
-              aria-label={app.name}
-              aria-current={running?(@windows, app.id) && "true"}
+            <nav
+              id="desktop-icons"
+              aria-label="Applications"
+              class="marsad-dock-scroll flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto p-2.5"
             >
+              <button
+                :for={{app, idx} <- Enum.with_index(@apps)}
+                id={"icon-#{app.id}"}
+                phx-click="open-app"
+                phx-value-app={app.id}
+                class="marsad-icon-in group flex w-full cursor-pointer flex-col items-center gap-1 rounded-xl px-2 py-2 transition-all duration-200 hover:bg-base-content/10 active:scale-95"
+                style={"animation-delay: #{idx * 70}ms"}
+                title={app.desc}
+                aria-label={app.name}
+                aria-current={Windows.focused_app_id(@windows, @focused_id) == app.id && "true"}
+              >
+                <span class={[
+                  "flex size-11 items-center justify-center rounded-xl border border-base-content/10 bg-base-content/[0.06] text-base-content/75 shadow-sm transition-all duration-200 group-hover:scale-105 group-hover:acc-soft group-hover:acc-glow",
+                  running?(@windows, app.id) &&
+                    Windows.focused_app_id(@windows, @focused_id) != app.id &&
+                    "acc-soft acc-border",
+                  Windows.focused_app_id(@windows, @focused_id) == app.id &&
+                    "acc-bg border-transparent shadow-md"
+                ]}>
+                  <.icon name={app.icon} class="size-6" />
+                </span>
+                <span class={[
+                  "text-[11px] leading-tight",
+                  Windows.focused_app_id(@windows, @focused_id) == app.id && "font-semibold",
+                  Windows.focused_app_id(@windows, @focused_id) != app.id &&
+                    "font-medium text-base-content/70"
+                ]}>
+                  {app.name}
+                </span>
+                <span
+                  class={[
+                    "size-1 rounded-full transition-all duration-200",
+                    running?(@windows, app.id) && "acc-bg",
+                    !running?(@windows, app.id) && "bg-transparent"
+                  ]}
+                  aria-hidden="true"
+                />
+              </button>
+            </nav>
+            <div class="flex items-center justify-center gap-1.5 border-t border-base-content/10 px-2 py-2.5 text-[10px] font-medium text-base-content/55">
               <span class={[
-                "flex size-12 items-center justify-center rounded-2xl border border-base-content/10 bg-base-content/[0.06] text-base-content/80 shadow transition-all duration-200 group-hover:scale-105 group-hover:acc-soft group-hover:acc-glow",
-                running?(@windows, app.id) && "acc-soft acc-border border"
-              ]}>
-                <.icon name={app.icon} class="size-6" />
-              </span>
-              <span class="text-[11px] font-medium">{app.name}</span>
-              <span
-                class={[
-                  "size-1 rounded-full transition-all duration-200",
-                  running?(@windows, app.id) && "acc-bg",
-                  !running?(@windows, app.id) && "bg-transparent"
-                ]}
-                aria-hidden="true"
-              />
-            </button>
-            <div class="mt-auto flex flex-col items-center gap-1 pt-2 text-[10px] text-base-content/50">
-              <span class="font-mono">{length(@servers)} hosts</span>
+                "size-1.5 rounded-full",
+                Enum.any?(@servers, &(&1.status == "online")) && "bg-emerald-500",
+                !Enum.any?(@servers, &(&1.status == "online")) && "bg-base-content/30"
+              ]}></span>
+              <span class="font-mono tabular-nums">{length(@servers)}</span>
+              hosts
             </div>
-          </nav>
+          </div>
 
           <%!-- Stage: all panels stay mounted, inactive ones hidden (state preserved) --%>
           <div id="desktop-stage" class="flex min-w-0 flex-1 flex-col overflow-hidden p-4">

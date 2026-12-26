@@ -54,6 +54,14 @@ defmodule MarsadWeb.Desktop.Windows do
 
   def running?(windows, app), do: Enum.any?(windows, &(&1.app == app))
 
+  @doc "The app id of the focused window, or nil when nothing is focused."
+  def focused_app_id(windows, focused_id) do
+    case Enum.find(windows, &(&1.id == focused_id)) do
+      %{app: app} -> app
+      _ -> nil
+    end
+  end
+
   # --- Server lookups -------------------------------------------------------
 
   def server_for(nil, _assigns), do: nil
