@@ -106,6 +106,65 @@
    it IS the base themes defined above. Semantic colors
    (success/warning/error/info) are intentionally untouched. */
 
+/* Palette: Dune — warm desert surfaces, terracotta/amber primary.
+   Suggested accent (set by the picker): amber. */
+:root[data-palette="dune"],
+.marsad-desktop[data-palette="dune"] {
+  --color-base-100: oklch(99% 0.008 82);
+  --color-base-200: oklch(96.5% 0.012 85);
+  --color-base-300: oklch(92% 0.017 85);
+  --color-base-content: oklch(26% 0.018 72);
+  --color-primary: oklch(52% 0.155 58);
+  --color-primary-content: oklch(99% 0.01 85);
+  --color-secondary: oklch(56% 0.035 75);
+  --color-secondary-content: oklch(99% 0.005 85);
+  --color-accent: oklch(62% 0.17 70);
+  --color-accent-content: oklch(24% 0.06 70);
+  --color-neutral: oklch(40% 0.02 75);
+  --color-neutral-content: oklch(97% 0.008 85);
+}
+
+:root[data-palette="dune"][data-theme="dark"],
+.marsad-desktop[data-palette="dune"][data-theme="dark"] {
+  --color-base-100: oklch(19% 0.012 78);
+  --color-base-200: oklch(15.5% 0.01 78);
+  --color-base-300: oklch(12% 0.008 78);
+  --color-base-content: oklch(95% 0.015 85);
+  --color-primary: oklch(65% 0.16 68);
+  --color-primary-content: oklch(20% 0.05 65);
+  --color-secondary: oklch(46% 0.035 80);
+  --color-secondary-content: oklch(97% 0.01 85);
+  --color-accent: oklch(70% 0.17 75);
+  --color-accent-content: oklch(20% 0.06 70);
+  --color-neutral: oklch(24% 0.012 78);
+  --color-neutral-content: oklch(95% 0.01 85);
+}
+
+.marsad-desktop[data-palette="dune"] {
+  background:
+    radial-gradient(
+      720px 340px at 50% -8%,
+      color-mix(in srgb, var(--marsad-accent, #b45309) 10%, transparent),
+      transparent 65%
+    ),
+    linear-gradient(180deg, #fbf4e6 0%, #f3e9d7 100%);
+}
+
+.marsad-desktop[data-palette="dune"][data-theme="dark"] {
+  background:
+    radial-gradient(
+      720px 340px at 50% -8%,
+      color-mix(in srgb, var(--marsad-accent, #b45309) 10%, transparent),
+      transparent 65%
+    ),
+    radial-gradient(
+      560px 300px at 8% 108%,
+      color-mix(in srgb, var(--marsad-accent, #b45309) 6%, transparent),
+      transparent 65%
+    ),
+    linear-gradient(180deg, #171310 0%, #211a14 100%);
+}
+
 /* Add variants based on LiveView classes */
 @custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
 @custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
