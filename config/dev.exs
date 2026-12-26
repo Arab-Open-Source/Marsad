@@ -52,8 +52,13 @@ config :marsad, MarsadWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :marsad, dev_routes: true
 
-# Do not include metadata nor timestamps in development logs
+# Do not include metadata nor timestamps in development logs.
+# Warning level keeps the mix phx.server terminal readable: Phoenix
+# request logs (info) and Ecto query logs (debug) are suppressed, while
+# actionable warnings/errors (SSH failures, crashes) still show. Raise
+# to :debug temporarily when you actually need the firehose.
 config :logger, :default_formatter, format: "[$level] $message\n"
+config :logger, level: :warning
 
 # Set a higher stacktrace during development. Avoid configuring such
 # in production as building large stacktraces may be expensive.
@@ -63,12 +68,14 @@ config :phoenix, :stacktrace_depth, 20
 config :phoenix, :plug_init_mode, :runtime
 
 config :phoenix_live_view,
-  # Include debug annotations and locations in rendered markup.
-  # Changing this configuration will require mix clean and a full recompile.
-  debug_heex_annotations: true,
-  debug_attributes: true,
-  # Enable helpful, but potentially expensive runtime checks
-  enable_expensive_runtime_checks: true
+  # Debug annotations/checks stay OFF in dev: they bloat every rendered
+  # HTML payload with location comments and add runtime overhead on each
+  # render. The test env keeps expensive runtime checks enabled, which
+  # is where warnings like missing form ids are actually caught.
+  # Changing debug_heex_annotations requires a full recompile (mix clean).
+  debug_heex_annotations: false,
+  debug_attributes: false,
+  enable_expensive_runtime_checks: false
 
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
