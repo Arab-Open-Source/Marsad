@@ -1,39 +1,82 @@
-import CodeMirror from "codemirror"
 
 // Modes
-import "codemirror/mode/nginx/nginx"
-import "codemirror/mode/shell/shell"
-import "codemirror/mode/yaml/yaml"
-import "codemirror/mode/markdown/markdown"
-import "codemirror/mode/javascript/javascript"
-import "codemirror/mode/css/css"
-import "codemirror/mode/xml/xml"
-import "codemirror/mode/htmlmixed/htmlmixed"
-import "codemirror/mode/python/python"
-import "codemirror/mode/ruby/ruby"
-import "codemirror/mode/clike/clike"
-import "codemirror/mode/properties/properties"
-import "codemirror/mode/toml/toml"
-import "codemirror/mode/sql/sql"
-import "codemirror/mode/dockerfile/dockerfile"
-import "codemirror/mode/go/go"
-import "codemirror/mode/php/php"
-import "codemirror/mode/rust/rust"
-import "codemirror/mode/erlang/erlang"
-import "codemirror/mode/groovy/groovy"
-import "codemirror/mode/crystal/crystal"
 
 // Addons
-import "codemirror/addon/selection/active-line"
-import "codemirror/addon/edit/closebrackets"
-import "codemirror/addon/edit/matchbrackets"
 
+// NOTE: codemirror core + modes/addons are dynamic-imported in mounted()
+// so they ship in a separate chunk loaded only when a file is opened.
 export const CodeEditor = {
-  mounted() {
+  async mounted() {
     this.textarea = this.el
     const language = this.el.dataset.language || "text/plain"
     const theme = this.el.dataset.theme === "light" ? "eclipse" : "material"
     const readOnly = this.el.dataset.readonly === "true"
+
+    // Register handlers BEFORE the dynamic import: save/theme/update
+    // pushes arriving during the chunk load are buffered and applied
+    // right after the editor is created.
+    this.handleEvent("code_editor_saved", ({id, content}) => {
+      if (id !== this.el.id) return
+      this._savedContent = content
+      this.textarea.value = content
+      this._dirty = false
+      this._notifyDirty()
+    })
+
+    this._saveHandler = ({ id }) => {
+      if (!id || this.el.id === id || this.el.dataset.path === id) {
+        this.triggerSave()
+      }
+    }
+    this.handleEvent("code_editor_request_save", this._saveHandler)
+
+    this._themeHandler = ({ theme, id }) => {
+      if (!id || this.el.id === id) {
+        this._pendingTheme = theme
+        if (this.editor) {
+          this.editor.setOption("theme", theme === "light" ? "eclipse" : "material")
+        }
+      }
+    }
+    this.handleEvent("code_editor_theme", this._themeHandler)
+
+    this._updateHandler = ({ id, content, language: lang }) => {
+      if (id === this.el.id || this.el.dataset.path === id) {
+        this._pendingUpdate = { content, lang }
+        if (this.editor) this._applyPendingUpdate()
+      }
+    }
+    this.handleEvent("code_editor_update", this._updateHandler)
+
+    await Promise.all([
+      import("codemirror"),
+      import("codemirror/mode/nginx/nginx"),
+      import("codemirror/mode/shell/shell"),
+      import("codemirror/mode/yaml/yaml"),
+      import("codemirror/mode/markdown/markdown"),
+      import("codemirror/mode/javascript/javascript"),
+      import("codemirror/mode/css/css"),
+      import("codemirror/mode/xml/xml"),
+      import("codemirror/mode/htmlmixed/htmlmixed"),
+      import("codemirror/mode/python/python"),
+      import("codemirror/mode/ruby/ruby"),
+      import("codemirror/mode/clike/clike"),
+      import("codemirror/mode/properties/properties"),
+      import("codemirror/mode/toml/toml"),
+      import("codemirror/mode/sql/sql"),
+      import("codemirror/mode/dockerfile/dockerfile"),
+      import("codemirror/mode/go/go"),
+      import("codemirror/mode/php/php"),
+      import("codemirror/mode/rust/rust"),
+      import("codemirror/mode/erlang/erlang"),
+      import("codemirror/mode/groovy/groovy"),
+      import("codemirror/mode/crystal/crystal"),
+      import("codemirror/addon/selection/active-line"),
+      import("codemirror/addon/edit/closebrackets"),
+      import("codemirror/addon/edit/matchbrackets")
+    ]);
+    if (this._destroyed) return;
+    const CodeMirror = (await import("codemirror")).default;
 
     this.editor = CodeMirror.fromTextArea(this.textarea, {
       lineNumbers: true,
@@ -56,50 +99,14 @@ export const CodeEditor = {
     this._lastPath = this.el.dataset.path
     this._savedContent = this.editor.getValue()
     this._dirty = false
+    if (this._pendingTheme) {
+      this.editor.setOption("theme", this._pendingTheme === "light" ? "eclipse" : "material")
+      this._pendingTheme = null
+    }
+    this._applyPendingUpdate()
     if (!readOnly) {
       this.editor.on("change", () => this._notifyDirty())
     }
-
-    this.handleEvent("code_editor_saved", ({id, content}) => {
-      if (id !== this.el.id) return
-      this._savedContent = content
-      this.textarea.value = content
-      // The server cleared editing; re-assert it if typing continued during save.
-      this._dirty = false
-      this._notifyDirty()
-    })
-
-    // Refresh after mount (needed when inside hidden tab)
-    setTimeout(() => this.editor.refresh(), 50)
-
-    // Handle save from LiveView (when user clicks Save button outside)
-    this._saveHandler = ({ id }) => {
-      if (!id || this.el.id === id || this.el.dataset.path === id) {
-        this.triggerSave()
-      }
-    }
-    this.handleEvent("code_editor_request_save", this._saveHandler)
-
-    // Handle theme change from LiveView
-    this._themeHandler = ({ theme, id }) => {
-      if (!id || this.el.id === id) {
-        this.editor.setOption("theme", theme === "light" ? "eclipse" : "material")
-      }
-    }
-    this.handleEvent("code_editor_theme", this._themeHandler)
-
-    // Handle external content update (e.g., when file is reloaded)
-    this._updateHandler = ({ id, content, language: lang }) => {
-      if (this.el.id === id || this.el.dataset.path === id) {
-        if (content !== this.editor.getValue()) {
-          this.editor.setValue(content)
-        }
-        if (lang && lang !== this.editor.getOption("mode")) {
-          this.editor.setOption("mode", lang)
-        }
-      }
-    }
-    this.handleEvent("code_editor_update", this._updateHandler)
 
     // Also handle resize
     this._resizeObserver = new ResizeObserver(() => {
@@ -180,7 +187,20 @@ export const CodeEditor = {
     this._attachSaveButton()
   },
 
+  _applyPendingUpdate() {
+    if (!this.editor || !this._pendingUpdate) return
+    const { content, lang } = this._pendingUpdate
+    this._pendingUpdate = null
+    if (content != null && content !== this.editor.getValue()) {
+      this.editor.setValue(content)
+    }
+    if (lang && lang !== this.editor.getOption("mode")) {
+      this.editor.setOption("mode", lang)
+    }
+  },
+
   _notifyDirty() {
+    if (!this.editor) return
     const dirty = this.editor.getValue() !== this._savedContent
     if (dirty === this._dirty) return
     this._dirty = dirty
@@ -190,6 +210,7 @@ export const CodeEditor = {
   },
 
   destroyed() {
+    this._destroyed = true
     this._saveContainer?.removeEventListener("click", this._saveClickHandler)
     if (this._resizeObserver) this._resizeObserver.disconnect()
     if (this._io) this._io.disconnect()
@@ -202,6 +223,7 @@ export const CodeEditor = {
   },
 
   triggerSave() {
+    if (!this.editor) return
     const content = this.editor.getValue()
     const path = this.el.dataset.path
     const id = this.el.id

@@ -1,5 +1,5 @@
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
+// NOTE: @xterm/xterm + addon-fit are dynamic-imported in mounted() so
+// they ship in a separate chunk loaded only when a terminal opens.
 
 /**
  * XtermTerminal hook — LiveView <-> xterm.js bridge.
@@ -74,7 +74,7 @@ const TERMINAL_THEMES = {
   },
 };
 export const XtermTerminal = {
-  mounted() {
+  async mounted() {
     this.lineBuffer = "";
     this.history = [];
     this.historyIndex = -1;
@@ -83,6 +83,50 @@ export const XtermTerminal = {
     // Shell mode: raw passthrough to a persistent remote PTY (vim/top work).
     // Demo mode keeps the local line discipline below.
     this.shellMode = false;
+
+    // Register handlers BEFORE the dynamic import below: output arriving
+    // during the chunk load is buffered and flushed once the term exists.
+    this._pendingOutput = [];
+    this._outputHandler = ({ data, window_id }) => {
+      if (window_id && window_id !== this.windowId) return;
+      if (!this.term) {
+        this._pendingOutput.push(data);
+        return;
+      }
+      // Normalize lone \n so xterm renders correctly.
+      this.term.write(String(data).replace(/\n(?!\r)/g, "\r\n"));
+      // Keep viewport at bottom unless user has scrolled up and has selection.
+      if (!this.term.hasSelection()) {
+        this.term.scrollToBottom();
+      }
+    };
+    this.handleEvent("terminal_output", this._outputHandler);
+    this.handleEvent("terminal_clear", ({ window_id }) => {
+      if (window_id && window_id !== this.windowId) return;
+      if (this.term) this.term.clear();
+    });
+    this.handleEvent("terminal_copy_selection", ({ window_id }) => {
+      if (window_id && window_id !== this.windowId) return;
+      if (this.term) this.copySelection();
+    });
+    this.handleEvent("terminal_theme", ({ mode }) => {
+      this._pendingTheme = mode;
+      if (this.term && TERMINAL_THEMES[mode]) this.term.options.theme = TERMINAL_THEMES[mode];
+    });
+    this.handleEvent("terminal_mode", ({ mode, window_id }) => {
+      if (window_id && window_id !== this.windowId) return;
+      this.shellMode = mode === "shell";
+      if (this.shellMode) {
+        this.lineBuffer = "";
+        this.historyIndex = -1;
+      }
+    });
+
+    const [{ Terminal }, { FitAddon }] = await Promise.all([
+      import("@xterm/xterm"),
+      import("@xterm/addon-fit"),
+    ]);
+    if (this._destroyed) return;
 
     this.term = new Terminal({
       cursorBlink: true,
@@ -114,41 +158,13 @@ export const XtermTerminal = {
     // Initial fit may fail if the tab is initially hidden; retry shortly.
     this.scheduleFit();
     this.pushEvent("terminal_resize", { cols: this.term.cols, rows: this.term.rows, window_id: this.windowId });
-
-    this._outputHandler = ({ data, window_id }) => {
-      if (window_id && window_id !== this.windowId) return;
-      // Normalize lone \n so xterm renders correctly.
-      this.term.write(String(data).replace(/\n(?!\r)/g, "\r\n"));
-      // Keep viewport at bottom unless user has scrolled up and has selection.
-      if (!this.term.hasSelection()) {
-        this.term.scrollToBottom();
-      }
-    };
-    this.handleEvent("terminal_output", this._outputHandler);
-    this.handleEvent("terminal_clear", ({ window_id }) => {
-      if (window_id && window_id !== this.windowId) return;
-      this.term.clear();
-    });
-    // Explicit copy request (toolbar button): copies the current selection.
-    this.handleEvent("terminal_copy_selection", ({ window_id }) => {
-      if (window_id && window_id !== this.windowId) return;
-      this.copySelection();
-    });
-    // Live appearance switch (all terminals follow the OS theme).
-    this.handleEvent("terminal_theme", ({ mode }) => {
-      if (TERMINAL_THEMES[mode]) this.term.options.theme = TERMINAL_THEMES[mode];
-    });
-    // Server-declared line discipline: "shell" = raw PTY passthrough,
-    // "demo" = local line editing (no server attached).
-    this.handleEvent("terminal_mode", ({ mode, window_id }) => {
-      if (window_id && window_id !== this.windowId) return;
-      this.shellMode = mode === "shell";
-      if (this.shellMode) {
-        // Abandon any half-typed local line; the remote owns the screen now.
-        this.lineBuffer = "";
-        this.historyIndex = -1;
-      }
-    });
+    if (this._pendingTheme && TERMINAL_THEMES[this._pendingTheme]) {
+      this.term.options.theme = TERMINAL_THEMES[this._pendingTheme];
+    }
+    for (const data of this._pendingOutput) {
+      this._outputHandler({ data, window_id: this.windowId });
+    }
+    this._pendingOutput = [];
 
     // Batched raw input: one WebSocket round-trip per ~16ms instead of one
     // per keystroke/mouse-report. Mouse-driven TUIs (vim/htop) emit hundreds
@@ -353,6 +369,7 @@ export const XtermTerminal = {
   },
 
   destroyed() {
+    this._destroyed = true;
     if (this._flushInput) {
       try { this._flushInput(); } catch (_e) { /* view already gone */ }
     }
