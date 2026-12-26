@@ -97,7 +97,7 @@ defmodule MarsadWeb.Layouts do
               class={[
                 "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/65 transition hover:bg-base-content/10 hover:text-base-content",
                 @active_nav == :overview &&
-                  "bg-base-content font-semibold text-base-100 shadow-sm hover:text-base-100"
+                  "acc-bg font-semibold shadow-sm hover:brightness-110"
               ]}
             >
               <.icon name="hero-squares-2x2" class="size-4" /> Overview
@@ -109,7 +109,7 @@ defmodule MarsadWeb.Layouts do
               class={[
                 "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/65 transition hover:bg-base-content/10 hover:text-base-content",
                 @active_nav == :desktop &&
-                  "bg-base-content font-semibold text-base-100 shadow-sm hover:text-base-100"
+                  "acc-bg font-semibold shadow-sm hover:brightness-110"
               ]}
             >
               <.icon name="hero-computer-desktop" class="size-4" /> Desktop
@@ -121,7 +121,7 @@ defmodule MarsadWeb.Layouts do
               class={[
                 "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/65 transition hover:bg-base-content/10 hover:text-base-content",
                 @active_nav == :activity &&
-                  "bg-base-content font-semibold text-base-100 shadow-sm hover:text-base-100"
+                  "acc-bg font-semibold shadow-sm hover:brightness-110"
               ]}
             >
               <.icon name="hero-clock" class="size-4" /> Activity
@@ -133,7 +133,7 @@ defmodule MarsadWeb.Layouts do
               class={[
                 "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/65 transition hover:bg-base-content/10 hover:text-base-content",
                 @active_nav == :snippets &&
-                  "bg-base-content font-semibold text-base-100 shadow-sm hover:text-base-100"
+                  "acc-bg font-semibold shadow-sm hover:brightness-110"
               ]}
             >
               <.icon name="hero-command-line" class="size-4" /> Runbooks
@@ -145,7 +145,7 @@ defmodule MarsadWeb.Layouts do
               class={[
                 "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/65 transition hover:bg-base-content/10 hover:text-base-content",
                 @active_nav == :reports &&
-                  "bg-base-content font-semibold text-base-100 shadow-sm hover:text-base-100"
+                  "acc-bg font-semibold shadow-sm hover:brightness-110"
               ]}
             >
               <.icon name="hero-document-chart-bar" class="size-4" /> Reports
@@ -168,7 +168,7 @@ defmodule MarsadWeb.Layouts do
           class={[
             "flex shrink-0 items-center gap-1.5 rounded-full border border-base-content/10 bg-base-200/70 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/70 transition",
             @active_nav == :overview &&
-              "border-base-content bg-base-content font-semibold text-base-100"
+              "acc-border acc-bg border-transparent font-semibold shadow-sm"
           ]}
         >
           <.icon name="hero-squares-2x2" class="size-4" /> Overview
@@ -180,7 +180,7 @@ defmodule MarsadWeb.Layouts do
           class={[
             "flex shrink-0 items-center gap-1.5 rounded-full border border-base-content/10 bg-base-200/70 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/70 transition",
             @active_nav == :desktop &&
-              "border-base-content bg-base-content font-semibold text-base-100"
+              "acc-border acc-bg border-transparent font-semibold shadow-sm"
           ]}
         >
           <.icon name="hero-computer-desktop" class="size-4" /> Desktop
@@ -192,7 +192,7 @@ defmodule MarsadWeb.Layouts do
           class={[
             "flex shrink-0 items-center gap-1.5 rounded-full border border-base-content/10 bg-base-200/70 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/70 transition",
             @active_nav == :activity &&
-              "border-base-content bg-base-content font-semibold text-base-100"
+              "acc-border acc-bg border-transparent font-semibold shadow-sm"
           ]}
         >
           <.icon name="hero-clock" class="size-4" /> Activity
@@ -204,7 +204,7 @@ defmodule MarsadWeb.Layouts do
           class={[
             "flex shrink-0 items-center gap-1.5 rounded-full border border-base-content/10 bg-base-200/70 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/70 transition",
             @active_nav == :snippets &&
-              "border-base-content bg-base-content font-semibold text-base-100"
+              "acc-border acc-bg border-transparent font-semibold shadow-sm"
           ]}
         >
           <.icon name="hero-command-line" class="size-4" /> Runbooks
@@ -216,7 +216,7 @@ defmodule MarsadWeb.Layouts do
           class={[
             "flex shrink-0 items-center gap-1.5 rounded-full border border-base-content/10 bg-base-200/70 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-base-content/70 transition",
             @active_nav == :reports &&
-              "border-base-content bg-base-content font-semibold text-base-100"
+              "acc-border acc-bg border-transparent font-semibold shadow-sm"
           ]}
         >
           <.icon name="hero-document-chart-bar" class="size-4" /> Reports
