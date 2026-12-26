@@ -3876,56 +3876,67 @@ defmodule MarsadWeb.DesktopLive do
         </div>
 
         <div class="flex min-h-0 flex-1">
-          <%!-- Dock --%>
+          <%!-- Dock: floating capsule launcher, grouped apps, invisible scroll --%>
           <div
             id="desktop-dock"
-            class="marsad-glass z-30 m-3 flex w-[88px] shrink-0 flex-col overflow-hidden rounded-2xl shadow-lg"
+            phx-hook="DockTooltip"
+            class="marsad-glass-strong z-30 m-3 flex max-h-[calc(100%-1.5rem)] shrink-0 flex-col items-center self-center overflow-hidden rounded-[2rem] p-2 shadow-2xl"
           >
             <nav
               id="desktop-icons"
               aria-label="Applications"
-              class="marsad-dock-scroll flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto p-2.5"
+              class="marsad-no-scrollbar flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-0.5 py-1"
             >
-              <button
-                :for={{app, idx} <- Enum.with_index(@apps)}
-                id={"icon-#{app.id}"}
-                phx-click="open-app"
-                phx-value-app={app.id}
-                class="marsad-icon-in group flex w-full cursor-pointer flex-col items-center gap-1 rounded-xl px-2 py-2 transition-all duration-200 hover:bg-base-content/10 active:scale-95"
-                style={"animation-delay: #{idx * 70}ms"}
-                title={app.desc}
-                aria-label={app.name}
-                aria-current={Windows.focused_app_id(@windows, @focused_id) == app.id && "true"}
+              <div
+                :for={{group, gi} <- Enum.with_index(Enum.chunk_every(@apps, 3))}
+                class="flex flex-col items-center gap-0.5"
               >
-                <span class={[
-                  "flex size-11 items-center justify-center rounded-xl border border-base-content/10 bg-base-content/[0.06] text-base-content/75 shadow-sm transition-all duration-200 group-hover:scale-105 group-hover:acc-soft group-hover:acc-glow",
-                  running?(@windows, app.id) &&
+                <button
+                  :for={{app, idx} <- Enum.with_index(group)}
+                  id={"icon-#{app.id}"}
+                  phx-click="open-app"
+                  phx-value-app={app.id}
+                  data-tooltip-title={app.name}
+                  data-tooltip-desc={app.desc}
+                  class="group relative flex w-14 cursor-pointer flex-col items-center gap-1 rounded-2xl px-1 py-2 transition-all duration-200 hover:bg-base-content/[0.07] active:scale-95"
+                  style={"animation-delay: #{(gi * 3 + idx) * 70}ms"}
+                  aria-label={app.name}
+                  aria-current={Windows.focused_app_id(@windows, @focused_id) == app.id && "true"}
+                >
+                  <span
+                    :if={running?(@windows, app.id)}
+                    class="acc-bg absolute top-1/2 left-0 h-5 w-[3px] -translate-y-1/2 rounded-full"
+                    aria-hidden="true"
+                  ></span>
+                  <span class={[
+                    "flex size-11 items-center justify-center rounded-[0.9rem] text-base-content/50 transition-all duration-200 group-hover:scale-105 group-hover:text-base-content",
+                    running?(@windows, app.id) &&
+                      Windows.focused_app_id(@windows, @focused_id) != app.id &&
+                      "text-base-content",
+                    Windows.focused_app_id(@windows, @focused_id) == app.id &&
+                      "acc-soft shadow-md group-hover:text-current"
+                  ]}>
+                    <.icon name={app.icon} class="size-[22px]" />
+                  </span>
+                  <span class={[
+                    "text-[10px] leading-none",
+                    Windows.focused_app_id(@windows, @focused_id) == app.id &&
+                      "font-semibold text-base-content",
                     Windows.focused_app_id(@windows, @focused_id) != app.id &&
-                    "acc-soft acc-border",
-                  Windows.focused_app_id(@windows, @focused_id) == app.id &&
-                    "acc-bg border-transparent shadow-md"
-                ]}>
-                  <.icon name={app.icon} class="size-6" />
-                </span>
-                <span class={[
-                  "text-[11px] leading-tight",
-                  Windows.focused_app_id(@windows, @focused_id) == app.id && "font-semibold",
-                  Windows.focused_app_id(@windows, @focused_id) != app.id &&
-                    "font-medium text-base-content/70"
-                ]}>
-                  {app.name}
-                </span>
-                <span
-                  class={[
-                    "size-1 rounded-full transition-all duration-200",
-                    running?(@windows, app.id) && "acc-bg",
-                    !running?(@windows, app.id) && "bg-transparent"
-                  ]}
+                      "font-medium text-base-content/50 group-hover:text-base-content/80"
+                  ]}>
+                    {app.name}
+                  </span>
+                </button>
+                <div
+                  :if={gi < 2}
+                  class="my-1.5 h-px w-7 bg-base-content/10"
                   aria-hidden="true"
-                />
-              </button>
+                >
+                </div>
+              </div>
             </nav>
-            <div class="flex items-center justify-center gap-1.5 border-t border-base-content/10 px-2 py-2.5 text-[10px] font-medium text-base-content/55">
+            <div class="mt-1 flex items-center gap-1.5 border-t border-base-content/10 px-3 pt-2.5 pb-1 text-[10px] font-medium text-base-content/55">
               <span class={[
                 "size-1.5 rounded-full",
                 Enum.any?(@servers, &(&1.status == "online")) && "bg-emerald-500",
@@ -3933,6 +3944,20 @@ defmodule MarsadWeb.DesktopLive do
               ]}></span>
               <span class="font-mono tabular-nums">{length(@servers)}</span>
               hosts
+            </div>
+          </div>
+
+          <%!-- Dock hover tooltip (positioned by the DockTooltip hook) --%>
+          <div
+            id="dock-tooltip"
+            class="pointer-events-none fixed z-[60]"
+            style="opacity:0;visibility:hidden"
+            role="tooltip"
+          >
+            <div class="rounded-xl border border-base-content/10 bg-base-100/95 px-3 py-2 shadow-2xl backdrop-blur-md">
+              <p id="dock-tooltip-title" class="text-xs leading-tight font-bold"></p>
+              <p id="dock-tooltip-desc" class="mt-0.5 text-[10px] leading-tight text-base-content/55">
+              </p>
             </div>
           </div>
 

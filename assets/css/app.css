@@ -337,29 +337,8 @@ button:not(:disabled),
   display: none;
 }
 
-/* Desktop dock scrollbar: hairline, invisible until hover */
-.marsad-dock-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.marsad-dock-scroll:hover {
-  scrollbar-color: color-mix(in srgb, var(--marsad-accent, #38bdf8) 45%, transparent) transparent;
-}
-
-.marsad-dock-scroll::-webkit-scrollbar {
-  width: 4px;
-}
-
-.marsad-dock-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
-  border: none;
-  border-radius: 999px;
-}
-
-.marsad-dock-scroll:hover::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--marsad-accent, #38bdf8) 45%, transparent);
-}
+/* The desktop dock scrolls without any visible scrollbar (wheel/trackpad
+   only): the capsule either fits or scrolls invisibly via .marsad-no-scrollbar. */
 
 /* Quiet page entrance: short rise, exits are faster than enters */
 .marsad-page-in {
