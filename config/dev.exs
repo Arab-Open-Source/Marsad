@@ -4,6 +4,9 @@ import Config
 config :marsad, Marsad.Repo,
   database: Path.expand("../marsad_dev.db", __DIR__),
   pool_size: 5,
+  # Explicit (also Exqlite's default): NORMAL is the WAL sweet spot —
+  # durable enough, far fewer fsyncs than FULL on per-tick snapshot writes.
+  synchronous: :normal,
   stacktrace: true,
   show_sensitive_data_on_connection_error: true
 

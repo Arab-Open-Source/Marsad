@@ -10,6 +10,7 @@ config :marsad, Marsad.Repo,
   pool_size: 5,
   pool: Ecto.Adapters.SQL.Sandbox,
   journal_mode: :wal,
+  synchronous: :normal,
   busy_timeout: 10_000
 
 # We don't run a server during test. If one is required,
