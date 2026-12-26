@@ -56,6 +56,7 @@ defmodule MarsadWeb.Router do
     get "/docker/logs/download", DockerLogsController, :download
     get "/systemd/logs/download", SystemdLogsController, :download
     get "/reports/fleet.csv", ReportsController, :fleet_csv
+    get "/monitor/metrics.csv", MetricsExportController, :download
   end
 
   # Other scopes may use custom stacks.

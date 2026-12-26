@@ -24,10 +24,10 @@ defmodule MarsadWeb.Components.LoadingState do
     <div class={["animate-pulse space-y-3", @class]}>
       <span :if={@text} class="sr-only">{@text}</span>
       <div :for={_ <- 1..@rows} class="flex items-center gap-3">
-        <div class="w-10 h-10 bg-gray-700 rounded"></div>
+        <div class="size-10 rounded-lg bg-base-content/12"></div>
         <div class="flex-1 space-y-2">
-          <div class="h-4 bg-gray-700 rounded w-3/4"></div>
-          <div class="h-3 bg-gray-700 rounded w-1/2"></div>
+          <div class="h-4 w-3/4 rounded bg-base-content/12"></div>
+          <div class="h-3 w-1/2 rounded bg-base-content/12"></div>
         </div>
       </div>
     </div>
@@ -41,7 +41,7 @@ defmodule MarsadWeb.Components.LoadingState do
     ~H"""
     <div class={[
       "absolute inset-0 flex items-center justify-center z-50",
-      if(@overlay, do: "bg-gray-900/50 backdrop-blur-sm", else: "")
+      if(@overlay, do: "bg-slate-950/45 backdrop-blur-sm", else: "")
     ]}>
       <.loading_spinner text={@text} size={:lg} />
     </div>

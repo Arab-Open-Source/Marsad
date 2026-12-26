@@ -31,7 +31,7 @@ defmodule MarsadWeb.OfflineLive do
       <div
         id="offline-page"
         phx-hook="ConnectionStatus"
-        class="mx-auto w-full max-w-lg py-14 text-center"
+        class="marsad-page-in mx-auto w-full max-w-lg py-14 text-center"
       >
         <span class="mx-auto flex size-16 items-center justify-center rounded-2xl bg-warning/15 text-warning">
           <.icon name="hero-wifi" class="size-8" />
@@ -40,13 +40,13 @@ defmodule MarsadWeb.OfflineLive do
           <span id="offline-status-dot" class="size-2 rounded-full bg-warning status-live"></span>
           <span id="offline-status-text">Limited or no connection</span>
         </p>
-        <h1 class="mt-2 text-2xl font-bold">You're offline</h1>
+        <h1 class="mt-2 text-2xl font-bold tracking-tight">You're offline</h1>
         <p class="mx-auto mt-2 max-w-md text-sm leading-relaxed text-base-content/60">
           Marsad needs a live connection to this server for SSH, metrics and file browsing.
           Check your network or the server, then try again. Your data on managed servers is safe.
         </p>
 
-        <div class="card bg-base-100 border border-base-content/10 mt-6 text-left shadow-xl">
+        <div class="marsad-card mt-6 text-left shadow-xl shadow-black/5">
           <div class="card-body gap-2 text-sm">
             <div class="flex items-center justify-between gap-2">
               <span class="text-base-content/60">Browser online?</span>

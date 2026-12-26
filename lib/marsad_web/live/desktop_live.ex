@@ -90,6 +90,8 @@ defmodule MarsadWeb.DesktopLive do
       |> assign(:metrics_custom_from, nil)
       |> assign(:metrics_custom_to, nil)
       |> assign(:metrics_chart_data, %{labels: [], datasets: []})
+      |> assign(:net_chart_data, %{labels: [], datasets: []})
+      |> assign(:metrics_chart_mode, "overall")
       |> assign(:metrics_interval, Settings.metrics_interval())
       |> assign(:top_procs, %{})
       |> assign(:top_procs_loading, nil)
@@ -97,6 +99,8 @@ defmodule MarsadWeb.DesktopLive do
       |> assign(:proc_order, :desc)
       |> assign(:proc_page, 1)
       |> assign(:proc_per_page, 10)
+      |> assign(:proc_filter, "")
+      |> assign(:metrics_paused, false)
       |> assign(:docker, nil)
       |> assign(:databases, nil)
       |> assign(:systemd, nil)
@@ -727,6 +731,7 @@ defmodule MarsadWeb.DesktopLive do
      socket
      |> assign(:monitor_server_id, sid)
      |> assign(:proc_page, 1)
+     |> assign(:proc_filter, "")
      |> fetch_metrics_async(sid)
      |> fetch_top_procs_async(sid)}
   end
@@ -784,6 +789,17 @@ defmodule MarsadWeb.DesktopLive do
     {:noreply, socket |> assign(:proc_per_page, per_page) |> assign(:proc_page, 1)}
   end
 
+  def handle_event("monitor-proc-filter", %{"query" => query}, socket) do
+    {:noreply,
+     socket
+     |> assign(:proc_filter, to_string(query))
+     |> assign(:proc_page, 1)}
+  end
+
+  def handle_event("monitor-toggle-pause", _params, socket) do
+    {:noreply, assign(socket, :metrics_paused, !Map.get(socket.assigns, :metrics_paused, false))}
+  end
+
   def handle_event("kill_process", %{"pid" => pid}, socket) do
     case socket.assigns.monitor_server_id do
       nil ->
@@ -834,57 +850,30 @@ defmodule MarsadWeb.DesktopLive do
   end
 
   def handle_event("metrics_duration", %{"duration" => duration}, socket) do
-    sid = socket.assigns.monitor_server_id
-
-    chart_data =
-      if sid do
-        hours =
-          case duration do
-            "1h" -> 1
-            "6h" -> 6
-            "7d" -> 168
-            _ -> 24
-          end
-
-        Marsad.Metrics.chart_data(sid, hours)
-      else
-        %{labels: [], datasets: []}
-      end
-
     {:noreply,
      socket
      |> assign(:metrics_duration, duration)
-     |> assign(:metrics_chart_data, chart_data)
-     |> then(fn s ->
-       if sid,
-         do: push_event(s, "chart_update", %{id: "metrics-chart-#{sid}", data: chart_data}),
-         else: s
-     end)}
+     |> load_chart_data(socket.assigns.monitor_server_id)}
   end
 
   def handle_event("metrics_custom_range", %{"from" => from, "to" => to}, socket) do
-    sid = socket.assigns.monitor_server_id
-
     # For custom, parse dates and calculate hours, fallback to 24h
-    chart_data =
-      if sid do
-        # Simple: if both dates present, use 24h * days diff, else 24h
-        Marsad.Metrics.chart_data(sid, 24)
-      else
-        %{labels: [], datasets: []}
-      end
-
+    # (duration_hours/1 maps "custom" to 24, same as before).
     {:noreply,
      socket
      |> assign(:metrics_custom_from, from)
      |> assign(:metrics_custom_to, to)
      |> assign(:metrics_duration, "custom")
-     |> assign(:metrics_chart_data, chart_data)
-     |> then(fn s ->
-       if sid,
-         do: push_event(s, "chart_update", %{id: "metrics-chart-#{sid}", data: chart_data}),
-         else: s
-     end)}
+     |> load_chart_data(socket.assigns.monitor_server_id)}
+  end
+
+  def handle_event("metrics_chart_mode", %{"mode" => mode}, socket) do
+    mode = if mode == "per_core", do: "per_core", else: "overall"
+
+    {:noreply,
+     socket
+     |> assign(:metrics_chart_mode, mode)
+     |> load_chart_data(socket.assigns.monitor_server_id)}
   end
 
   def handle_event("metrics_interval", %{"interval" => interval}, socket) do
@@ -2127,7 +2116,7 @@ defmodule MarsadWeb.DesktopLive do
     Process.send_after(self(), :metrics_tick, interval)
 
     socket =
-      if monitor_open?(socket) do
+      if monitor_open?(socket) and not Map.get(socket.assigns, :metrics_paused, false) do
         socket
         |> fetch_metrics_async(socket.assigns.monitor_server_id)
         |> fetch_top_procs_async(socket.assigns.monitor_server_id)
@@ -2179,7 +2168,11 @@ defmodule MarsadWeb.DesktopLive do
             disks: Jason.encode!(Map.get(snap, :disks, [])),
             cpu_per_core: Jason.encode!(Map.get(snap, :cpu_per_core, [])),
             net_rx_mb: Map.get(snap, :net_rx_mb),
-            net_tx_mb: Map.get(snap, :net_tx_mb)
+            net_tx_mb: Map.get(snap, :net_tx_mb),
+            swap_total_mb: Map.get(snap, :swap_total_mb),
+            swap_used_mb: Map.get(snap, :swap_used_mb),
+            disk_read_mb: Map.get(snap, :disk_read_mb),
+            disk_write_mb: Map.get(snap, :disk_write_mb)
           })
         rescue
           _ -> :ok
@@ -2196,31 +2189,12 @@ defmodule MarsadWeb.DesktopLive do
         :ok
     end
 
-    # Update chart data based on current duration
-    chart_data =
-      case socket.assigns.metrics_duration do
-        "custom" ->
-          # For custom, use 24h for now (could parse dates)
-          Marsad.Metrics.chart_data(sid, 24)
-
-        duration ->
-          hours =
-            case duration do
-              "1h" -> 1
-              "6h" -> 6
-              "7d" -> 168
-              _ -> 24
-            end
-
-          Marsad.Metrics.chart_data(sid, hours)
-      end
-
+    # Refresh both charts (mode- and duration-aware) with the new snapshot.
     socket =
       socket
       |> assign(:metrics, Map.put(socket.assigns.metrics, sid, result))
       |> assign(:metrics_loading, nil)
-      |> assign(:metrics_chart_data, chart_data)
-      |> push_event("chart_update", %{id: "metrics-chart-#{sid}", data: chart_data})
+      |> load_chart_data(sid)
 
     {:noreply, socket}
   end
@@ -3548,6 +3522,39 @@ defmodule MarsadWeb.DesktopLive do
     |> assign(:top_procs, Map.put_new(socket.assigns.top_procs, sid, :loading))
   end
 
+  # Chart window presets shared by the duration segmented control, the
+  # tick refresh path and the CSV export link. "custom" falls back to 24h
+  # (the custom date inputs store their values but don't yet bound the
+  # query — unchanged legacy behaviour).
+  defp duration_hours("1h"), do: 1
+  defp duration_hours("6h"), do: 6
+  defp duration_hours("7d"), do: 168
+  defp duration_hours(_), do: 24
+
+  # Loads the resource chart (overall or per-core, per the toggle) and the
+  # network throughput chart for the current duration, assigns them, and
+  # pushes both to their ChartHook canvases.
+  defp load_chart_data(socket, sid) when is_integer(sid) do
+    hours = duration_hours(Map.get(socket.assigns, :metrics_duration, "24h"))
+
+    chart_data =
+      if Map.get(socket.assigns, :metrics_chart_mode, "overall") == "per_core" do
+        Marsad.Metrics.per_core_chart_data(sid, hours)
+      else
+        Marsad.Metrics.chart_data(sid, hours)
+      end
+
+    net_chart_data = Marsad.Metrics.network_chart_data(sid, hours)
+
+    socket
+    |> assign(:metrics_chart_data, chart_data)
+    |> assign(:net_chart_data, net_chart_data)
+    |> push_event("chart_update", %{id: "metrics-chart-#{sid}", data: chart_data})
+    |> push_event("chart_update", %{id: "net-chart-#{sid}", data: net_chart_data})
+  end
+
+  defp load_chart_data(socket, _sid), do: socket
+
   defp bar_class(pct) when pct >= 90, do: "bg-red-500"
   defp bar_class(pct) when pct >= 70, do: "bg-amber-500"
   defp bar_class(_), do: "bg-emerald-500"
@@ -3824,14 +3831,27 @@ defmodule MarsadWeb.DesktopLive do
           <span class="hidden h-4 w-px bg-base-content/15 sm:block" aria-hidden="true" />
           <.connection_pill servers={@servers} active_server_id={@active_server_id} />
           <div class="ml-3 hidden items-center gap-1 md:flex">
-            <.link navigate={~p"/overview"} id="nav-overview" class="btn btn-ghost btn-xs">Overview</.link>
-            <.link navigate={~p"/activity"} id="nav-activity" class="btn btn-ghost btn-xs">Activity</.link>
-            <.link navigate={~p"/snippets"} id="nav-snippets" class="btn btn-ghost btn-xs">Runbooks</.link>
+            <.link
+              navigate={~p"/overview"}
+              id="nav-overview"
+              class="btn btn-ghost btn-xs rounded-full"
+            >Overview</.link>
+            <.link
+              navigate={~p"/activity"}
+              id="nav-activity"
+              class="btn btn-ghost btn-xs rounded-full"
+            >Activity</.link>
+            <.link
+              navigate={~p"/snippets"}
+              id="nav-snippets"
+              class="btn btn-ghost btn-xs rounded-full"
+            >Runbooks</.link>
             <button
               id="nav-palette"
               phx-click="palette-open"
-              class="btn btn-ghost btn-xs gap-1.5"
+              class="btn btn-ghost btn-xs gap-1.5 rounded-full"
               title="Command palette (Ctrl+K)"
+              aria-label="Open command palette"
             >
               <.icon name="hero-magnifying-glass" class="size-3.5" />
               <kbd class="rounded border border-base-content/20 px-1">⌘K</kbd>
@@ -3847,7 +3867,8 @@ defmodule MarsadWeb.DesktopLive do
               href="/logout"
               id="topbar-logout"
               title="Sign out"
-              class="rounded-lg border border-base-content/15 p-1.5 hover:bg-base-content/10"
+              aria-label="Sign out"
+              class="grid size-8 place-items-center rounded-full border border-base-content/15 transition hover:bg-base-content/10"
             >
               <.icon name="hero-arrow-right-start-on-rectangle" class="size-3.5" />
             </a>
@@ -3869,6 +3890,8 @@ defmodule MarsadWeb.DesktopLive do
               class="marsad-icon-in group flex w-full cursor-pointer flex-col items-center gap-1.5 rounded-xl p-2.5 transition-all duration-200 hover:bg-base-content/10 active:scale-95"
               style={"animation-delay: #{idx * 70}ms"}
               title={app.desc}
+              aria-label={app.name}
+              aria-current={running?(@windows, app.id) && "true"}
             >
               <span class={[
                 "flex size-12 items-center justify-center rounded-2xl border border-base-content/10 bg-base-content/[0.06] text-base-content/80 shadow transition-all duration-200 group-hover:scale-105 group-hover:acc-soft group-hover:acc-glow",
@@ -4099,9 +4122,13 @@ defmodule MarsadWeb.DesktopLive do
                       proc_order={@proc_order}
                       proc_page={@proc_page}
                       proc_per_page={@proc_per_page}
+                      proc_filter={@proc_filter}
+                      metrics_paused={@metrics_paused}
                       appearance={@appearance}
                       metrics_duration={@metrics_duration}
                       metrics_chart_data={@metrics_chart_data}
+                      net_chart_data={@net_chart_data}
+                      metrics_chart_mode={@metrics_chart_mode}
                       metrics_interval={@metrics_interval}
                     />
                   <% true -> %>
@@ -4383,7 +4410,11 @@ defmodule MarsadWeb.DesktopLive do
                 How often the Monitor tab refreshes. Min 5s.
               </p>
             </div>
-            <form phx-change="metrics_interval" class="shrink-0">
+            <form
+              id="settings-metrics-interval-form"
+              phx-change="metrics_interval"
+              class="shrink-0"
+            >
               <select
                 name="interval"
                 aria-label="Metrics interval"
@@ -4509,10 +4540,45 @@ defmodule MarsadWeb.DesktopLive do
   attr :metrics_duration, :string, required: false, default: "24h"
   attr :metrics_chart_data, :map, required: false, default: %{labels: [], datasets: []}
   attr :metrics_interval, :integer, required: false, default: 15000
+  attr :proc_filter, :string, required: false, default: ""
+  attr :metrics_paused, :boolean, required: false, default: false
+  attr :net_chart_data, :map, required: false, default: %{labels: [], datasets: []}
+  attr :metrics_chart_mode, :string, required: false, default: "overall"
 
   defp monitor_app(assigns) do
+    datasets_with_data = fn chart ->
+      chart
+      |> Map.get(:datasets, [])
+      |> Enum.any?(fn d -> match?([_ | _], Map.get(d, :data) || Map.get(d, "data") || []) end)
+    end
+
+    chart_has_data = datasets_with_data.(Map.get(assigns, :metrics_chart_data, %{}))
+    net_has_data = datasets_with_data.(Map.get(assigns, :net_chart_data, %{}))
+
+    # Sparkline series are matched by dataset label, so they vanish
+    # gracefully in per-core mode (labels are CPU0, CPU1, … there).
+    spark_for = fn label ->
+      assigns
+      |> Map.get(:metrics_chart_data, %{})
+      |> Map.get(:datasets, [])
+      |> Enum.find_value([], fn d ->
+        if (Map.get(d, :label) || Map.get(d, "label")) == label do
+          Map.get(d, :data) || Map.get(d, "data") || []
+        end
+      end)
+    end
+
     assigns =
-      assign(assigns, :procs_state, Map.get(assigns.top_procs, assigns.server_id, :loading))
+      assigns
+      |> assign(:procs_state, Map.get(assigns.top_procs, assigns.server_id, :loading))
+      |> assign(:proc_filter, Map.get(assigns, :proc_filter, "") || "")
+      |> assign(:metrics_paused, Map.get(assigns, :metrics_paused, false))
+      |> assign(:metrics_chart_mode, Map.get(assigns, :metrics_chart_mode, "overall"))
+      |> assign(:chart_has_data, chart_has_data)
+      |> assign(:net_has_data, net_has_data)
+      |> assign(:spark_cpu, spark_for.("CPU %"))
+      |> assign(:spark_mem, spark_for.("Mem %"))
+      |> assign(:spark_disk, spark_for.("Disk %"))
 
     ~H"""
     <div id="monitor-panel" class="marsad-scroll h-full min-h-0 overflow-y-auto p-4">
@@ -4522,8 +4588,17 @@ defmodule MarsadWeb.DesktopLive do
         </span>
         <div>
           <h3 class="font-bold leading-tight">Monitor</h3>
-          <p class="text-[11px] text-base-content/60">
-            Auto-refreshes every {div(Map.get(assigns, :metrics_interval, 15000), 1000)}s while open · min 5s
+          <p class="mt-0.5 flex items-center gap-1.5 text-[11px] text-base-content/60">
+            <span class={[
+              "size-1.5 rounded-full",
+              @metrics_paused && "bg-warning",
+              !@metrics_paused && "status-live bg-emerald-500"
+            ]}></span>
+            <%= if @metrics_paused do %>
+              Paused — showing the last snapshot
+            <% else %>
+              Live · refreshes every {div(Map.get(assigns, :metrics_interval, 15000), 1000)}s
+            <% end %>
           </p>
         </div>
         <form
@@ -4534,7 +4609,7 @@ defmodule MarsadWeb.DesktopLive do
           <select
             id="monitor-server-select"
             name="server_id"
-            class="select select-sm select-bordered max-w-44"
+            class="select select-sm max-w-44 bg-base-content/[0.04] font-medium"
             aria-label="Monitored server"
           >
             <option value="">Select server…</option>
@@ -4545,22 +4620,46 @@ defmodule MarsadWeb.DesktopLive do
             type="button"
             phx-click="monitor-refresh"
             title="Refresh now"
+            aria-label="Refresh now"
             class="btn btn-sm btn-ghost border border-base-content/15 phx-click-loading:opacity-60"
           >
             <.icon name="hero-arrow-path" class="marsad-spin-target size-4" />
           </button>
         </form>
+        <button
+          id="monitor-pause-toggle"
+          type="button"
+          phx-click="monitor-toggle-pause"
+          disabled={@server_id == nil}
+          aria-pressed={to_string(@metrics_paused)}
+          aria-label={if @metrics_paused, do: "Resume live refresh", else: "Pause live refresh"}
+          title={if @metrics_paused, do: "Resume live refresh", else: "Pause live refresh"}
+          class={[
+            "btn btn-sm gap-1.5 border",
+            @metrics_paused &&
+              "acc-bg border-transparent shadow-sm",
+            !@metrics_paused && "btn-ghost border-base-content/15"
+          ]}
+        >
+          <.icon
+            name={if @metrics_paused, do: "hero-play", else: "hero-pause"}
+            class="size-4"
+          />
+          <span class="hidden sm:inline">{if @metrics_paused, do: "Resume", else: "Pause"}</span>
+        </button>
       </div>
 
       <div
         :if={!@server_id}
         id="monitor-empty"
-        class="flex h-48 items-center justify-center text-center"
+        class="flex h-64 items-center justify-center text-center"
       >
         <div>
-          <.icon name="hero-chart-bar" class="mx-auto size-10 text-base-content/30" />
-          <p class="mt-2 font-semibold">No server selected</p>
-          <p class="text-sm text-base-content/60">Pick a server above to see live metrics.</p>
+          <span class="acc-soft mx-auto flex size-14 items-center justify-center rounded-2xl shadow-lg">
+            <.icon name="hero-chart-bar" class="size-7" />
+          </span>
+          <p class="mt-3 font-semibold">No server selected</p>
+          <p class="mt-1 text-sm text-base-content/60">Pick a server above to see live metrics.</p>
         </div>
       </div>
 
@@ -4587,45 +4686,67 @@ defmodule MarsadWeb.DesktopLive do
               <button phx-click="monitor-refresh" class="btn btn-sm mt-3 border-base-content/15">Retry</button>
             </div>
           <% {:ok, m} -> %>
-            <div class="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-base-content/[0.03] p-2">
-              <span class="text-xs font-medium text-base-content/60">Duration:</span>
-              <form phx-change="metrics_duration" class="flex items-center gap-1">
-                <select name="duration" class="select select-xs select-bordered h-7 min-h-0">
-                  <option value="1h" selected={Map.get(assigns, :metrics_duration, "24h") == "1h"}>
-                    1h
-                  </option>
-                  <option value="6h" selected={Map.get(assigns, :metrics_duration, "24h") == "6h"}>
-                    6h
-                  </option>
-                  <option value="24h" selected={Map.get(assigns, :metrics_duration, "24h") == "24h"}>
-                    24h
-                  </option>
-                  <option value="7d" selected={Map.get(assigns, :metrics_duration, "24h") == "7d"}>
-                    7d
-                  </option>
-                  <option
-                    value="custom"
-                    selected={Map.get(assigns, :metrics_duration, "24h") == "custom"}
+            <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-base-content/10 bg-base-content/[0.03] px-3 py-2.5">
+              <span class="flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                <.icon name="hero-clock" class="size-3.5" /> Range
+              </span>
+              <div
+                role="group"
+                aria-label="Chart time range"
+                class="flex items-center gap-0.5 rounded-full border border-base-content/15 bg-base-content/[0.04] p-0.5"
+              >
+                <%= for {value, label} <- [{"1h", "1h"}, {"6h", "6h"}, {"24h", "24h"}, {"7d", "7d"}, {"custom", "Custom"}] do %>
+                  <button
+                    type="button"
+                    id={"monitor-duration-#{value}"}
+                    phx-click="metrics_duration"
+                    phx-value-duration={value}
+                    aria-pressed={to_string(Map.get(assigns, :metrics_duration, "24h") == value)}
+                    class={[
+                      "cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition",
+                      Map.get(assigns, :metrics_duration, "24h") == value &&
+                        "acc-bg shadow-sm",
+                      Map.get(assigns, :metrics_duration, "24h") != value &&
+                        "text-base-content/60 hover:text-base-content"
+                    ]}
                   >
-                    Custom
-                  </option>
-                </select>
-              </form>
+                    {label}
+                  </button>
+                <% end %>
+              </div>
               <form
                 :if={Map.get(assigns, :metrics_duration) == "custom"}
+                id="monitor-custom-range-form"
                 phx-change="metrics_custom_range"
-                class="flex items-center gap-1"
+                class="flex items-center gap-1.5"
               >
-                <input type="date" name="from" class="input input-xs h-7" />
-                <span class="text-xs">→</span>
-                <input type="date" name="to" class="input input-xs h-7" />
+                <input
+                  type="date"
+                  name="from"
+                  aria-label="From date"
+                  class="input input-xs h-7 bg-base-content/[0.04]"
+                />
+                <span class="text-xs text-base-content/40">→</span>
+                <input
+                  type="date"
+                  name="to"
+                  aria-label="To date"
+                  class="input input-xs h-7 bg-base-content/[0.04]"
+                />
               </form>
-              <span class="ml-auto flex items-center gap-2 text-[11px] text-base-content/50">
-                <span>Chart.js • Auto-refresh</span>
-                <form phx-change="metrics_interval" class="flex items-center gap-1">
+              <span class="ml-auto flex items-center gap-2">
+                <span class="text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                  Refresh
+                </span>
+                <form
+                  id="monitor-metrics-interval-form"
+                  phx-change="metrics_interval"
+                  class="flex items-center gap-1"
+                >
                   <select
                     name="interval"
-                    class="select select-xs select-bordered h-6 min-h-0 py-0 text-xs"
+                    aria-label="Auto-refresh interval"
+                    class="select select-xs h-7 min-h-0 bg-base-content/[0.04] text-xs font-medium"
                   >
                     <option value="5" selected={Map.get(assigns, :metrics_interval, 15000) == 5000}>
                       5s
@@ -4647,83 +4768,260 @@ defmodule MarsadWeb.DesktopLive do
               </span>
             </div>
 
-            <div class="mb-3 rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-3">
-              <canvas
+            <div class="mb-3 rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-3 sm:p-4">
+              <div class="mb-2 flex flex-wrap items-center gap-2">
+                <span class="acc-soft flex size-7 items-center justify-center rounded-lg">
+                  <.icon name="hero-chart-bar" class="size-4" />
+                </span>
+                <p class="text-sm font-bold leading-tight">
+                  {if @metrics_chart_mode == "per_core",
+                    do: "CPU by core",
+                    else: "Resource history"}
+                </p>
+                <div class="ml-auto flex flex-wrap items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="Chart mode"
+                    class="flex items-center gap-0.5 rounded-full border border-base-content/15 bg-base-content/[0.04] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      id="monitor-chart-mode-overall"
+                      phx-click="metrics_chart_mode"
+                      phx-value-mode="overall"
+                      aria-pressed={to_string(@metrics_chart_mode == "overall")}
+                      class={[
+                        "cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition",
+                        @metrics_chart_mode == "overall" && "acc-bg shadow-sm",
+                        @metrics_chart_mode != "overall" &&
+                          "text-base-content/60 hover:text-base-content"
+                      ]}
+                    >
+                      Overall
+                    </button>
+                    <button
+                      type="button"
+                      id="monitor-chart-mode-per-core"
+                      phx-click="metrics_chart_mode"
+                      phx-value-mode="per_core"
+                      aria-pressed={to_string(@metrics_chart_mode == "per_core")}
+                      class={[
+                        "cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold transition",
+                        @metrics_chart_mode == "per_core" && "acc-bg shadow-sm",
+                        @metrics_chart_mode != "per_core" &&
+                          "text-base-content/60 hover:text-base-content"
+                      ]}
+                    >
+                      Per-core
+                    </button>
+                  </div>
+                  <a
+                    id="monitor-export-csv"
+                    href={"/monitor/metrics.csv?server_id=#{@server_id}&hours=#{duration_hours(@metrics_duration)}"}
+                    title="Download visible range as CSV"
+                    aria-label="Download metrics CSV for the visible range"
+                    class="btn btn-xs btn-ghost gap-1.5 border border-base-content/15"
+                  >
+                    <.icon name="hero-arrow-down-tray" class="size-3.5" />
+                    <span class="hidden sm:inline">CSV</span>
+                  </a>
+                  <span class="hidden text-[10px] text-base-content/35 xl:inline">
+                    Drag to zoom · double-click to reset
+                  </span>
+                  <span class="flex items-center gap-1.5 font-mono text-[10px] text-base-content/45 tabular-nums">
+                    <.icon name="hero-arrow-path" class="size-3" />
+                    updated {Calendar.strftime(m.taken_at, "%H:%M:%S")}
+                  </span>
+                </div>
+              </div>
+              <%!-- Fixed-height, isolated chart container: Chart.js (responsive)
+                   sizes the canvas to ITS PARENT, so the parent must have an
+                   explicit height that does not depend on the canvas —
+                   otherwise canvas ⇄ parent grow each other without bound
+                   (the chart swallows the whole window). --%>
+              <div
+                :if={@chart_has_data}
                 id={"metrics-chart-#{@server_id}"}
-                phx-hook="ChartHook"
+                phx-hook="TimelineHook"
                 phx-update="ignore"
                 data-theme={@appearance.mode}
+                data-unit="%"
                 data-chart-data={
                   Jason.encode!(Map.get(assigns, :metrics_chart_data, %{labels: [], datasets: []}))
                 }
-                class="h-48 w-full"
-              ></canvas>
+                class="relative h-52 w-full"
+              >
+              </div>
+              <div
+                :if={!@chart_has_data}
+                class="flex h-52 flex-col items-center justify-center text-center"
+              >
+                <span class="flex size-12 items-center justify-center rounded-2xl bg-base-content/[0.06] text-base-content/35">
+                  <.icon name="hero-chart-bar" class="size-6" />
+                </span>
+                <p class="mt-3 text-sm font-medium text-base-content/70">Collecting metrics…</p>
+                <p class="mt-1 max-w-xs text-xs text-base-content/50">
+                  History appears here after the first snapshot (every {div(
+                    Map.get(assigns, :metrics_interval, 15000),
+                    1000
+                  )}s while the Monitor is open).
+                </p>
+              </div>
+            </div>
+
+            <div class="mb-3 rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-3 sm:p-4">
+              <div class="mb-2 flex flex-wrap items-center gap-2">
+                <span class="flex size-7 items-center justify-center rounded-lg bg-violet-500/10 text-violet-500 dark:text-violet-400">
+                  <.icon name="hero-arrows-right-left" class="size-4" />
+                </span>
+                <p class="text-sm font-bold leading-tight">Network throughput</p>
+                <span class="ml-auto rounded-full bg-base-content/[0.06] px-2 py-0.5 font-mono text-[10px] font-semibold text-base-content/55">
+                  Mbps
+                </span>
+              </div>
+              <div
+                :if={@net_has_data}
+                id={"net-chart-#{@server_id}"}
+                phx-hook="TimelineHook"
+                phx-update="ignore"
+                data-theme={@appearance.mode}
+                data-unit="Mbps"
+                data-chart-data={
+                  Jason.encode!(Map.get(assigns, :net_chart_data, %{labels: [], datasets: []}))
+                }
+                class="relative h-40 w-full"
+              >
+              </div>
+              <p
+                :if={!@net_has_data}
+                class="flex h-40 items-center justify-center px-6 text-center text-xs text-base-content/50"
+              >
+                Not enough samples yet — the rate appears after the second snapshot.
+              </p>
             </div>
 
             <div id="monitor-grid" class="grid gap-2.5 sm:grid-cols-2">
               <.metric_card
                 label="CPU load"
+                icon="hero-cpu-chip"
+                icon_class="bg-sky-500/10 text-sky-600 dark:text-sky-400"
                 value={"#{m.load1} / #{m.cores} cores"}
                 pct={round(Marsad.Fleet.SysInfo.load_ratio(m) * 100)}
                 sub={"#{m.load5} · #{m.load15} (5m · 15m)"}
+                spark={@spark_cpu}
+                spark_class="text-sky-500"
               />
               <.metric_card
                 label="Memory"
+                icon="hero-rectangle-stack"
+                icon_class="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                 value={"#{Marsad.Fleet.SysInfo.format_mb(m.mem_used_mb)} / #{Marsad.Fleet.SysInfo.format_mb(m.mem_total_mb)}"}
                 pct={Marsad.Fleet.SysInfo.mem_pct(m)}
+                sub="used / total"
+                spark={@spark_mem}
+                spark_class="text-emerald-500"
+              />
+              <.metric_card
+                :if={(m.swap_total_mb || 0) > 0}
+                label="Swap"
+                icon="hero-arrows-right-left"
+                icon_class="bg-violet-500/10 text-violet-600 dark:text-violet-400"
+                value={"#{Marsad.Fleet.SysInfo.format_mb(m.swap_used_mb || 0)} / #{Marsad.Fleet.SysInfo.format_mb(m.swap_total_mb || 0)}"}
+                pct={round((m.swap_used_mb || 0) / m.swap_total_mb * 100)}
                 sub="used / total"
               />
               <%= for disk <- Map.get(m, :disks, []) || [] do %>
                 <.metric_card
                   label={"Disk #{disk.mount}"}
+                  icon="hero-circle-stack"
+                  icon_class="bg-amber-500/10 text-amber-600 dark:text-amber-400"
                   value={"#{Marsad.Fleet.SysInfo.format_mb(disk.used)} / #{Marsad.Fleet.SysInfo.format_mb(disk.total)}"}
                   pct={disk.pct}
                   sub={disk.fs}
+                  spark={if disk.mount == "/", do: @spark_disk, else: []}
+                  spark_class="text-amber-500"
                 />
               <% end %>
               <%= if Map.get(m, :disks) == nil do %>
                 <.metric_card
                   label="Disk /"
+                  icon="hero-circle-stack"
+                  icon_class="bg-amber-500/10 text-amber-600 dark:text-amber-400"
                   value={"#{Marsad.Fleet.SysInfo.format_mb(m.disk_used_mb)} / #{Marsad.Fleet.SysInfo.format_mb(m.disk_total_mb)}"}
                   pct={m.disk_pct}
                   sub="used / total"
+                  spark={@spark_disk}
+                  spark_class="text-amber-500"
                 />
               <% end %>
-              <div class="rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-4">
-                <p class="text-xs font-semibold uppercase tracking-wider text-base-content/50">
-                  System
+              <div
+                :if={Map.get(m, :disk_read_mb) != nil}
+                class="rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-4 transition hover:bg-base-content/[0.05]"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <p class="truncate text-xs font-semibold tracking-wider text-base-content/50 uppercase">
+                    Disk I/O
+                  </p>
+                  <span class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-base-content/[0.06] text-base-content/60">
+                    <.icon name="hero-bolt" class="size-4" />
+                  </span>
+                </div>
+                <p class="mt-1.5 truncate font-mono text-base font-bold tabular-nums">
+                  {Marsad.Fleet.SysInfo.format_mb(round(m.disk_read_mb || 0))} read · {Marsad.Fleet.SysInfo.format_mb(
+                    round(m.disk_write_mb || 0)
+                  )} written
                 </p>
-                <p class="mt-2 truncate font-mono text-sm font-semibold" title={m.hostname}>
-                  {m.hostname}
-                </p>
-                <p class="truncate font-mono text-[11px] text-base-content/60">kernel {m.kernel}</p>
-                <p class="mt-1 truncate text-xs text-base-content/60">{m.uptime}</p>
-                <p
-                  :if={Map.get(m, :net_rx_mb)}
-                  class="mt-1 font-mono text-[11px] text-base-content/50"
-                >
-                  Net RX {m.net_rx_mb} MB · TX {m.net_tx_mb} MB
+                <p class="mt-1.5 font-mono text-[11px] text-base-content/50">
+                  cumulative since boot · all disks
                 </p>
               </div>
+              <div class="rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-4 transition hover:bg-base-content/[0.05]">
+                <div class="flex items-start justify-between gap-2">
+                  <p class="truncate text-xs font-semibold tracking-wider text-base-content/50 uppercase">
+                    System
+                  </p>
+                  <span class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-base-content/[0.06] text-base-content/60">
+                    <.icon name="hero-server" class="size-4" />
+                  </span>
+                </div>
+                <p class="mt-1.5 truncate font-mono text-base font-bold" title={m.hostname}>
+                  {m.hostname}
+                </p>
+                <p class="mt-2 flex items-center gap-1.5 truncate font-mono text-[11px] text-base-content/60">
+                  <.icon name="hero-command-line" class="size-3.5 shrink-0 text-base-content/40" />
+                  <span class="truncate">kernel {m.kernel}</span>
+                </p>
+                <p class="mt-1 flex items-center gap-1.5 truncate text-xs text-base-content/60">
+                  <.icon name="hero-clock" class="size-3.5 shrink-0 text-base-content/40" />
+                  <span class="truncate">{m.uptime}</span>
+                </p>
+                <p
+                  :if={Map.get(m, :net_rx_mb)}
+                  class="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-base-content/55 tabular-nums"
+                >
+                  <.icon
+                    name="hero-arrows-right-left"
+                    class="size-3.5 shrink-0 text-base-content/40"
+                  />
+                  <span class="truncate">RX {m.net_rx_mb} MB · TX {m.net_tx_mb} MB</span>
+                </p>
+                <details
+                  :if={Map.get(m, :cores_raw)}
+                  class="mt-3 border-t border-base-content/8 pt-2 text-[10px]"
+                >
+                  <summary class="cursor-pointer font-mono text-base-content/45 hover:text-base-content">
+                    Core detection details
+                  </summary>
+                  <p class="mt-1.5 whitespace-pre-wrap break-all font-mono leading-relaxed text-base-content/55">
+                    Raw: "{String.slice(m.cores_raw || "", 0, 80)}" → {m.cores} (max wins). Full output: {m.cores_raw}
+                  </p>
+                  <p class="mt-1 text-base-content/40">
+                    Sources: nproc --all / nproc / cpuinfo / getconf / lscpu / sysfs / proc/stat. If you expect 4 but see 3, run on server:
+                    <code class="rounded bg-base-content/10 px-1 py-0.5">nproc --all; nproc; grep -c ^processor /proc/cpuinfo; lscpu | grep CPU</code>
+                  </p>
+                </details>
+              </div>
             </div>
-            <p class="mt-2 text-right font-mono text-[10px] text-base-content/40">
-              updated {Calendar.strftime(m.taken_at, "%H:%M:%S")}
-            </p>
-            <details
-              :if={Map.get(m, :cores_raw)}
-              class="mt-1 rounded-lg border border-base-content/10 bg-base-content/[0.02] px-2 py-1 text-[10px]"
-            >
-              <summary class="cursor-pointer font-mono text-base-content/50 hover:text-base-content">
-                cores debug · raw: "{String.slice(m.cores_raw || "", 0, 80)}" → {m.cores}
-              </summary>
-              <p class="mt-1 whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-base-content/60">
-                Full raw output (max is taken): {m.cores_raw}
-              </p>
-              <p class="mt-1 text-[10px] text-base-content/40">
-                Sources: nproc --all / nproc / cpuinfo / getconf / lscpu / sysfs / proc/stat — max wins. If you expect 4 but see 3, run on server:
-                <code class="rounded bg-base-content/10 px-1 py-0.5">nproc --all; nproc; grep -c ^processor /proc/cpuinfo; lscpu | grep CPU</code>
-              </p>
-            </details>
         <% end %>
 
         <%!-- Top processes (paginated, sortable) --%>
@@ -4739,7 +5037,24 @@ defmodule MarsadWeb.DesktopLive do
               <p class="text-sm font-bold leading-tight">Top processes</p>
               <p class="text-[11px] text-base-content/60">By resource usage · tap header to sort</p>
             </div>
-            <div class="ml-auto flex items-center gap-1.5">
+            <div class="ml-auto flex flex-wrap items-center gap-1.5">
+              <form
+                id="monitor-proc-filter-form"
+                phx-change="monitor-proc-filter"
+                class="flex items-center gap-1.5 rounded-xl border border-base-content/15 bg-base-content/[0.04] pr-2 pl-2.5"
+              >
+                <.icon name="hero-magnifying-glass" class="size-3.5 text-base-content/40" />
+                <input
+                  id="monitor-proc-filter"
+                  type="search"
+                  name="query"
+                  value={@proc_filter}
+                  phx-debounce="200"
+                  placeholder="Filter command or PID…"
+                  aria-label="Filter processes by command or PID"
+                  class="input input-xs h-7 w-36 border-0 bg-transparent shadow-none focus:shadow-none"
+                />
+              </form>
               <form
                 id="monitor-per-page-form"
                 phx-change="monitor-proc-per-page"
@@ -4748,7 +5063,7 @@ defmodule MarsadWeb.DesktopLive do
                 <select
                   name="per_page"
                   aria-label="Rows per page"
-                  class="select select-xs select-bordered h-7 min-h-0"
+                  class="select select-xs h-7 min-h-0 bg-base-content/[0.04]"
                 >
                   <option value="5" selected={@proc_per_page == 5}>5 / page</option>
                   <option value="10" selected={@proc_per_page == 10}>10 / page</option>
@@ -4759,6 +5074,7 @@ defmodule MarsadWeb.DesktopLive do
               <button
                 phx-click="monitor-refresh"
                 title="Refresh processes"
+                aria-label="Refresh processes"
                 class="btn btn-xs btn-ghost border border-base-content/15 phx-click-loading:opacity-60"
               >
                 <.icon name="hero-arrow-path" class="marsad-spin-target size-3.5" />
@@ -4785,10 +5101,39 @@ defmodule MarsadWeb.DesktopLive do
                 <button phx-click="monitor-refresh" class="btn btn-xs mt-3 border-base-content/15">Retry</button>
               </div>
             <% {:ok, procs} -> %>
-              <%= if procs == [] do %>
-                <p class="p-6 text-center text-sm text-base-content/50">No processes found.</p>
+              <% proc_query = @proc_filter |> String.trim() |> String.downcase() %>
+              <% filtered =
+                if proc_query == "" do
+                  procs
+                else
+                  Enum.filter(procs, fn p ->
+                    String.contains?(String.downcase(p.comm), proc_query) or
+                      String.contains?(to_string(p.pid), proc_query)
+                  end)
+                end %>
+              <%= if filtered == [] do %>
+                <div class="px-6 py-10 text-center">
+                  <span class="mx-auto flex size-11 items-center justify-center rounded-2xl bg-base-content/[0.06] text-base-content/35">
+                    <.icon name="hero-cpu-chip" class="size-5" />
+                  </span>
+                  <p class="mt-3 text-sm font-medium text-base-content/70">
+                    <%= if procs == [] do %>
+                      No processes found.
+                    <% else %>
+                      No processes match “{@proc_filter}”.
+                    <% end %>
+                  </p>
+                  <button
+                    :if={proc_query != ""}
+                    phx-click="monitor-proc-filter"
+                    phx-value-query=""
+                    class="btn btn-xs mt-3 gap-1.5 border border-base-content/15"
+                  >
+                    <.icon name="hero-x-mark" class="size-3.5" /> Clear filter
+                  </button>
+                </div>
               <% else %>
-                <% sorted = Marsad.Fleet.SysInfo.sort_procs(procs, @proc_sort, @proc_order) %>
+                <% sorted = Marsad.Fleet.SysInfo.sort_procs(filtered, @proc_sort, @proc_order) %>
                 <% total = length(sorted) %>
                 <% total_pages = max(1, ceil(total / @proc_per_page)) %>
                 <% page = @proc_page |> min(total_pages) |> max(1) %>
@@ -4797,39 +5142,67 @@ defmodule MarsadWeb.DesktopLive do
                   <table class="w-full text-left text-xs">
                     <thead>
                       <tr class="border-b border-base-content/10 bg-base-content/[0.02] text-[11px] uppercase tracking-wider text-base-content/60">
-                        <th class="px-4 py-2 font-semibold">
+                        <th
+                          class="px-4 py-2 font-semibold"
+                          aria-sort={
+                            @proc_sort == :pid &&
+                              ((@proc_order == :desc && "descending") || "ascending")
+                          }
+                        >
                           <button
                             phx-click="monitor-proc-sort"
                             phx-value-sort="pid"
-                            class="flex items-center gap-1 hover:text-base-content"
+                            aria-label="Sort by PID"
+                            class="flex cursor-pointer items-center gap-1 hover:text-base-content"
                           >
                             PID <.sort_icon field={:pid} current={@proc_sort} order={@proc_order} />
                           </button>
                         </th>
-                        <th class="px-4 py-2 font-semibold">
+                        <th
+                          class="px-4 py-2 font-semibold"
+                          aria-sort={
+                            @proc_sort == :comm &&
+                              ((@proc_order == :desc && "descending") || "ascending")
+                          }
+                        >
                           <button
                             phx-click="monitor-proc-sort"
                             phx-value-sort="comm"
-                            class="flex items-center gap-1 hover:text-base-content"
+                            aria-label="Sort by command"
+                            class="flex cursor-pointer items-center gap-1 hover:text-base-content"
                           >
                             Command
                             <.sort_icon field={:comm} current={@proc_sort} order={@proc_order} />
                           </button>
                         </th>
-                        <th class="px-4 py-2 text-right font-semibold">
+                        <th
+                          class="px-4 py-2 text-right font-semibold"
+                          aria-sort={
+                            @proc_sort == :cpu &&
+                              ((@proc_order == :desc && "descending") || "ascending")
+                          }
+                        >
                           <button
                             phx-click="monitor-proc-sort"
                             phx-value-sort="cpu"
-                            class="ml-auto flex items-center gap-1 hover:text-base-content"
+                            aria-label="Sort by CPU percent"
+                            class="ml-auto flex cursor-pointer items-center gap-1 hover:text-base-content"
                           >
                             CPU% <.sort_icon field={:cpu} current={@proc_sort} order={@proc_order} />
                           </button>
                         </th>
-                        <th class="px-4 py-2 text-right font-semibold">
+                        <th
+                          class="px-4 py-2 text-right font-semibold"
+                          aria-sort={
+                            @proc_sort == :mem &&
+                              ((@proc_order == :desc && "descending") || "ascending")
+                          }
+                        >
                           <button
                             phx-click="monitor-proc-sort"
                             phx-value-sort="mem"
-                            class="ml-auto flex items-center gap-1 hover:text-base-content"
+                            aria-label="Sort by memory percent"
+                            class="ml-auto flex cursor-pointer items-center gap-1 hover:text-base-content"
                           >
                             MEM% <.sort_icon field={:mem} current={@proc_sort} order={@proc_order} />
                           </button>
@@ -4862,14 +5235,23 @@ defmodule MarsadWeb.DesktopLive do
                           </span>
                         </td>
                         <td class="px-4 py-1.5 text-right font-mono text-[11px]">
-                          {Float.round(p.mem * 1.0, 1)}%
+                          <span class={[
+                            "rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+                            p.mem >= 50 && "bg-red-500/10 text-red-600 dark:text-red-300",
+                            p.mem >= 20 && p.mem < 50 &&
+                              "bg-amber-500/10 text-amber-600 dark:text-amber-300",
+                            p.mem < 20 && "bg-base-content/10 text-base-content/70"
+                          ]}>
+                            {Float.round(p.mem * 1.0, 1)}%
+                          </span>
                         </td>
                         <td class="px-4 py-1.5 text-center">
                           <button
                             phx-click="kill_process"
                             phx-value-pid={p.pid}
                             data-confirm={"Kill #{p.comm} (PID #{p.pid})? This will force terminate the process."}
-                            class="btn btn-xs btn-ghost text-red-600 hover:bg-red-500/10 border border-red-200"
+                            aria-label={"Kill process #{p.comm} (PID #{p.pid})"}
+                            class="btn btn-xs btn-ghost border border-red-500/30 text-red-600 hover:bg-red-500/10 dark:border-red-400/30 dark:text-red-400"
                             title={"Kill #{p.pid}"}
                           >
                             <.icon name="hero-x-mark" class="size-3" /> Kill
@@ -4878,10 +5260,11 @@ defmodule MarsadWeb.DesktopLive do
                             phx-click="restart_service_for_pid"
                             phx-value-pid={p.pid}
                             phx-value-comm={p.comm}
+                            aria-label={"Restart service for #{p.comm}"}
                             class="btn btn-xs btn-ghost ml-1 border border-base-content/15 hover:bg-base-content/10"
                             title="Try to restart service for this process"
                           >
-                            Restart
+                            <.icon name="hero-arrow-path" class="size-3" /> Restart
                           </button>
                         </td>
                       </tr>
@@ -4898,8 +5281,11 @@ defmodule MarsadWeb.DesktopLive do
                       phx-click="monitor-proc-page"
                       phx-value-page={page - 1}
                       disabled={page <= 1}
-                      class="btn btn-xs border-base-content/15 disabled:opacity-40"
-                    >‹ Prev</button>
+                      aria-label="Previous page"
+                      class="btn btn-xs gap-1 border-base-content/15 disabled:opacity-40"
+                    >
+                      <.icon name="hero-chevron-left" class="size-3.5" /> Prev
+                    </button>
                     <span
                       :for={p <- 1..total_pages}
                       :if={total_pages <= 7 or p in [1, total_pages, page - 1, page, page + 1]}
@@ -4908,11 +5294,14 @@ defmodule MarsadWeb.DesktopLive do
                       <button
                         :if={p == page}
                         class="btn btn-xs acc-bg border-0"
+                        aria-current="page"
+                        aria-label={"Page #{p}, current page"}
                       >{p}</button>
                       <button
                         :if={p != page}
                         phx-click="monitor-proc-page"
                         phx-value-page={p}
+                        aria-label={"Page #{p}"}
                         class="btn btn-xs btn-ghost border border-base-content/15"
                       >{p}</button>
                       <span
@@ -4928,8 +5317,11 @@ defmodule MarsadWeb.DesktopLive do
                       phx-click="monitor-proc-page"
                       phx-value-page={page + 1}
                       disabled={page >= total_pages}
-                      class="btn btn-xs border-base-content/15 disabled:opacity-40"
-                    >Next ›</button>
+                      aria-label="Next page"
+                      class="btn btn-xs gap-1 border-base-content/15 disabled:opacity-40"
+                    >
+                      Next <.icon name="hero-chevron-right" class="size-3.5" />
+                    </button>
                   </span>
                 </div>
               <% end %>
@@ -4963,14 +5355,30 @@ defmodule MarsadWeb.DesktopLive do
   attr :value, :string, required: true
   attr :pct, :integer, required: true
   attr :sub, :string, required: true
+  attr :icon, :string, default: nil
+  attr :icon_class, :string, default: "bg-base-content/10 text-base-content/60"
+  attr :spark, :list, default: []
+  attr :spark_class, :string, default: "text-base-content/45"
 
   defp metric_card(assigns) do
     ~H"""
-    <div class="rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-4">
-      <p class="text-xs font-semibold uppercase tracking-wider text-base-content/50">{@label}</p>
-      <p class="mt-1.5 truncate font-mono text-lg font-bold" title={@value}>{@value}</p>
+    <div class="rounded-2xl border border-base-content/10 bg-base-content/[0.03] p-4 transition hover:bg-base-content/[0.05]">
+      <div class="flex items-start justify-between gap-2">
+        <p class="truncate text-xs font-semibold tracking-wider text-base-content/50 uppercase">
+          {@label}
+        </p>
+        <span
+          :if={@icon}
+          class={["flex size-8 shrink-0 items-center justify-center rounded-xl", @icon_class]}
+        >
+          <.icon name={@icon} class="size-4" />
+        </span>
+      </div>
+      <p class="mt-1.5 truncate font-mono text-base font-bold tabular-nums" title={@value}>
+        {@value}
+      </p>
       <div
-        class="mt-2 h-1.5 overflow-hidden rounded-full bg-base-content/10"
+        class="mt-2.5 h-1.5 overflow-hidden rounded-full bg-base-content/10"
         role="progressbar"
         aria-valuenow={@pct}
         aria-valuemin="0"
@@ -4982,10 +5390,45 @@ defmodule MarsadWeb.DesktopLive do
           style={"width: #{min(@pct, 100)}%"}
         />
       </div>
-      <p class="mt-1.5 font-mono text-[11px] text-base-content/50">{@sub} · {@pct}%</p>
+      <div class="mt-1.5 flex items-baseline justify-between gap-2">
+        <p class="min-w-0 truncate font-mono text-[11px] text-base-content/50">{@sub}</p>
+        <p class="shrink-0 font-mono text-[11px] font-semibold tabular-nums">{@pct}%</p>
+      </div>
+      <svg
+        :if={length(@spark) >= 2}
+        viewBox="0 0 100 28"
+        preserveAspectRatio="none"
+        class={["mt-2 h-7 w-full", @spark_class]}
+        aria-hidden="true"
+      >
+        <polygon fill="currentColor" opacity="0.12" points={spark_area(@spark)} />
+        <polyline
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          vector-effect="non-scaling-stroke"
+          stroke-linejoin="round"
+          points={spark_points(@spark)}
+        />
+      </svg>
     </div>
     """
   end
+
+  # Sparkline geometry over a fixed 0–100% scale (values are percentages).
+  defp spark_points(data) do
+    n = max(length(data) - 1, 1)
+
+    data
+    |> Enum.with_index()
+    |> Enum.map_join(" ", fn {v, i} ->
+      x = Float.round(i / n * 100, 1)
+      y = Float.round(26 - (v |> max(0) |> min(100)) / 100 * 24, 1)
+      "#{x},#{y}"
+    end)
+  end
+
+  defp spark_area(data), do: spark_points(data) <> " 100,28 0,28"
 
   attr :servers, :list, required: true
   attr :active_server_id, :any, required: true

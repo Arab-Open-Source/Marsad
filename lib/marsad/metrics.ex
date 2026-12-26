@@ -27,6 +27,7 @@ defmodule Marsad.Metrics do
   def list_snapshots(server_id, opts \\ []) do
     limit = Keyword.get(opts, :limit, 100)
     hours = Keyword.get(opts, :hours, 24)
+    descending = Keyword.get(opts, :order, :asc) == :desc
 
     since =
       case Keyword.get(opts, :since) do
@@ -34,10 +35,16 @@ defmodule Marsad.Metrics do
         dt -> dt
       end
 
-    Snapshot
-    |> where([s], s.server_id == ^server_id and s.inserted_at >= ^since)
-    |> order_by([s], asc: s.inserted_at)
-    |> limit(^limit)
+    query =
+      Snapshot
+      |> where([s], s.server_id == ^server_id and s.inserted_at >= ^since)
+      |> limit(^limit)
+
+    # With a LIMIT, ASC keeps the OLDEST rows and silently drops the
+    # newest — with 5s polling a 1h window holds 720 rows. Callers that
+    # want the recent tail pass `order: :desc` (and reverse themselves).
+    query
+    |> order_by([s], [{^if(descending, do: :desc, else: :asc), s.inserted_at}])
     |> Repo.all()
   end
 
@@ -188,46 +195,56 @@ defmodule Marsad.Metrics do
     end
   end
 
-  def chart_data(server_id, hours \\ 24) do
-    # Use local time for labels, include date for multi-day views
-    label_fmt = if hours <= 24, do: "%H:%M", else: "%m/%d %H:%M"
-
-    points =
+  @doc """
+  Unified, ascending chart rows for a server over the last `hours`:
+  raw snapshots inside the retention window, hourly rollups beyond it.
+  Each row carries the raw fields plus derived rates vs the previous row
+  (`rx_mbps`/`tx_mbps`, `read_mb_s`/`write_mb_s`, `cpu_per_core_pcts`);
+  the first row and any counter reset yield `nil` rates. This is the
+  single source behind `chart_data/2`, `per_core_chart_data/2`,
+  `network_chart_data/2` and the metrics CSV export.
+  """
+  def chart_rows(server_id, hours \\ 24) do
+    rows =
       if hours <= @default_raw_hours do
         server_id
-        |> list_snapshots(hours: hours, limit: 200)
-        |> Enum.map(fn s ->
-          {s.inserted_at, round(cpu_pct_value(s)), round(mem_pct_value(s)), disk_pct_value(s)}
-        end)
+        |> list_snapshots(hours: hours, limit: 500, order: :desc)
+        |> Enum.reverse()
+        |> Enum.map(&snapshot_row/1)
       else
         # Long range: hourly rollups for the aged part of the window plus
         # whatever raw snapshots are still around (the recent tail).
         since = DateTime.add(DateTime.utc_now(), -hours * 3600, :second)
 
-        rollup_points =
+        rollup_rows =
           server_id
           |> list_rollups(since: since)
-          |> Enum.map(fn r ->
-            {r.bucket_start, round(r.cpu_pct_avg || 0.0), round(r.mem_pct_avg || 0.0),
-             round(r.disk_pct_avg || 0.0)}
-          end)
+          |> Enum.map(&rollup_row/1)
 
-        snapshot_points =
+        snapshot_rows =
           server_id
-          |> list_snapshots(hours: hours, limit: 200)
-          |> Enum.map(fn s ->
-            {s.inserted_at, round(cpu_pct_value(s)), round(mem_pct_value(s)), disk_pct_value(s)}
-          end)
+          |> list_snapshots(hours: hours, limit: 500, order: :desc)
+          |> Enum.reverse()
+          |> Enum.map(&snapshot_row/1)
 
-        Enum.sort_by(rollup_points ++ snapshot_points, fn {dt, _, _, _} -> dt end)
+        Enum.sort_by(rollup_rows ++ snapshot_rows, & &1.ts)
       end
 
+    enrich_rates(rows)
+  end
+
+  def chart_data(server_id, hours \\ 24) do
+    # Use local time for labels, include date for multi-day views
+    label_fmt = if hours <= 24, do: "%H:%M", else: "%m/%d %H:%M"
+    rows = chart_rows(server_id, hours)
+
     %{
-      labels: Enum.map(points, fn {dt, _, _, _} -> format_label(dt, label_fmt) end),
+      labels: Enum.map(rows, fn r -> format_label(r.ts, label_fmt) end),
+      times: Enum.map(rows, fn r -> epoch_ms(r.ts) end),
       datasets: [
         %{
           label: "CPU %",
-          data: Enum.map(points, fn {_, cpu, _, _} -> cpu end),
+          data: Enum.map(rows, fn r -> r.cpu_pct || 0.0 end),
           borderColor: "#0ea5e9",
           backgroundColor: "rgba(14,165,233,0.12)",
           tension: 0.35,
@@ -237,7 +254,7 @@ defmodule Marsad.Metrics do
         },
         %{
           label: "Mem %",
-          data: Enum.map(points, fn {_, _, mem, _} -> mem end),
+          data: Enum.map(rows, fn r -> r.mem_pct || 0.0 end),
           borderColor: "#10b981",
           backgroundColor: "rgba(16,185,129,0.12)",
           tension: 0.35,
@@ -247,7 +264,7 @@ defmodule Marsad.Metrics do
         },
         %{
           label: "Disk %",
-          data: Enum.map(points, fn {_, _, _, disk} -> disk end),
+          data: Enum.map(rows, fn r -> r.disk_pct || 0.0 end),
           borderColor: "#f59e0b",
           backgroundColor: "rgba(245,158,11,0.12)",
           tension: 0.35,
@@ -258,6 +275,250 @@ defmodule Marsad.Metrics do
       ]
     }
   end
+
+  @per_core_colors [
+    "#0ea5e9",
+    "#10b981",
+    "#f59e0b",
+    "#a78bfa",
+    "#f472b6",
+    "#22d3ee",
+    "#fb923c",
+    "#94a3b8"
+  ]
+
+  @doc """
+  Per-core CPU% chart data, derived from jiffy deltas between consecutive
+  raw snapshots (rollups carry no per-core data, so windows beyond raw
+  retention only cover the raw tail). At most 16 cores are plotted.
+  Returns empty labels/datasets until two usable snapshots exist.
+  """
+  def per_core_chart_data(server_id, hours \\ 24) do
+    label_fmt = if hours <= 24, do: "%H:%M", else: "%m/%d %H:%M"
+
+    points =
+      server_id
+      |> chart_rows(min(hours, @default_raw_hours))
+      |> Enum.filter(& &1.cpu_per_core_pcts)
+
+    case points do
+      [] ->
+        %{labels: [], datasets: [], times: []}
+
+      _ ->
+        core_count =
+          points
+          |> Enum.map(&length(&1.cpu_per_core_pcts))
+          |> Enum.max()
+          |> min(16)
+
+        datasets =
+          for idx <- 0..(core_count - 1) do
+            color = Enum.at(@per_core_colors, rem(idx, length(@per_core_colors)))
+
+            %{
+              label: "CPU#{idx}",
+              data: Enum.map(points, fn r -> Enum.at(r.cpu_per_core_pcts, idx) end),
+              borderColor: color,
+              backgroundColor: color <> "1f",
+              tension: 0.35,
+              fill: idx == 0,
+              spanGaps: true,
+              pointRadius: 0,
+              pointHoverRadius: 3
+            }
+          end
+
+        %{
+          labels: Enum.map(points, fn r -> format_label(r.ts, label_fmt) end),
+          times: Enum.map(points, fn r -> epoch_ms(r.ts) end),
+          datasets: datasets
+        }
+    end
+  end
+
+  @doc """
+  Network throughput chart data (RX/TX in Mbps) from cumulative counter
+  deltas between raw snapshots. Counter resets become gaps (`spanGaps`).
+  Empty until two usable snapshots exist.
+  """
+  def network_chart_data(server_id, hours \\ 24) do
+    label_fmt = if hours <= 24, do: "%H:%M", else: "%m/%d %H:%M"
+
+    points =
+      server_id
+      |> chart_rows(min(hours, @default_raw_hours))
+      |> Enum.filter(&(&1.rx_mbps != nil or &1.tx_mbps != nil))
+
+    case points do
+      [] ->
+        %{labels: [], datasets: [], times: []}
+
+      _ ->
+        %{
+          labels: Enum.map(points, fn r -> format_label(r.ts, label_fmt) end),
+          times: Enum.map(points, fn r -> epoch_ms(r.ts) end),
+          datasets: [
+            %{
+              label: "RX",
+              data: Enum.map(points, & &1.rx_mbps),
+              borderColor: "#a78bfa",
+              backgroundColor: "rgba(167,139,250,0.12)",
+              tension: 0.35,
+              fill: true,
+              spanGaps: true,
+              pointRadius: 0,
+              pointHoverRadius: 3
+            },
+            %{
+              label: "TX",
+              data: Enum.map(points, & &1.tx_mbps),
+              borderColor: "#f59e0b",
+              backgroundColor: "rgba(245,158,11,0.12)",
+              tension: 0.35,
+              fill: false,
+              spanGaps: true,
+              pointRadius: 0,
+              pointHoverRadius: 3
+            }
+          ]
+        }
+    end
+  end
+
+  defp epoch_ms(nil), do: nil
+  defp epoch_ms(%DateTime{} = dt), do: DateTime.to_unix(dt, :millisecond)
+
+  # --- chart row construction ---
+
+  defp snapshot_row(%Snapshot{} = s) do
+    %{
+      ts: s.inserted_at,
+      cpu_pct: cpu_pct_value(s),
+      mem_pct: mem_pct_value(s),
+      disk_pct: disk_pct_value(s),
+      load1: s.load1,
+      load5: s.load5,
+      load15: s.load15,
+      cores: s.cores,
+      mem_used_mb: s.mem_used_mb,
+      mem_total_mb: s.mem_total_mb,
+      swap_used_mb: s.swap_used_mb,
+      swap_total_mb: s.swap_total_mb,
+      disk_read_mb: s.disk_read_mb,
+      disk_write_mb: s.disk_write_mb,
+      net_rx_mb: s.net_rx_mb,
+      net_tx_mb: s.net_tx_mb,
+      cpu_per_core: decode_cpu_per_core(s.cpu_per_core)
+    }
+  end
+
+  defp rollup_row(%Rollup{} = r) do
+    %{
+      ts: r.bucket_start,
+      cpu_pct: r.cpu_pct_avg || 0.0,
+      mem_pct: r.mem_pct_avg || 0.0,
+      disk_pct: r.disk_pct_avg || 0.0,
+      load1: nil,
+      load5: nil,
+      load15: nil,
+      cores: nil,
+      mem_used_mb: nil,
+      mem_total_mb: nil,
+      swap_used_mb: nil,
+      swap_total_mb: nil,
+      disk_read_mb: nil,
+      disk_write_mb: nil,
+      net_rx_mb: nil,
+      net_tx_mb: nil,
+      cpu_per_core: nil
+    }
+  end
+
+  # cpu_per_core is stored as a JSON string of cumulative jiffy arrays.
+  # Older rows hold "[]" (the column existed but was never filled).
+  defp decode_cpu_per_core(nil), do: nil
+  defp decode_cpu_per_core(""), do: nil
+
+  defp decode_cpu_per_core(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, cores} when is_list(cores) and cores != [] -> cores
+      _ -> nil
+    end
+  end
+
+  defp decode_cpu_per_core(_), do: nil
+
+  defp enrich_rates(rows) do
+    {enriched_rev, _last} =
+      Enum.reduce(rows, {[], nil}, fn row, {acc, prev} ->
+        rates =
+          if prev && prev.ts && row.ts do
+            %{
+              rx_mbps: counter_rate_mbps(prev.net_rx_mb, row.net_rx_mb, prev.ts, row.ts),
+              tx_mbps: counter_rate_mbps(prev.net_tx_mb, row.net_tx_mb, prev.ts, row.ts),
+              read_mb_s: counter_rate(prev.disk_read_mb, row.disk_read_mb, prev.ts, row.ts),
+              write_mb_s: counter_rate(prev.disk_write_mb, row.disk_write_mb, prev.ts, row.ts),
+              cpu_per_core_pcts: per_core_pcts(prev.cpu_per_core, row.cpu_per_core)
+            }
+          else
+            %{rx_mbps: nil, tx_mbps: nil, read_mb_s: nil, write_mb_s: nil, cpu_per_core_pcts: nil}
+          end
+
+        {[Map.merge(row, rates) | acc], row}
+      end)
+
+    Enum.reverse(enriched_rev)
+  end
+
+  # MB/s between two cumulative counters; nil on missing data, non-positive
+  # elapsed time, or a counter reset (value went backwards).
+  defp counter_rate(nil, _, _, _), do: nil
+  defp counter_rate(_, nil, _, _), do: nil
+
+  defp counter_rate(prev_v, cur_v, prev_ts, cur_ts) do
+    dt = DateTime.diff(cur_ts, prev_ts, :second)
+    delta = cur_v - prev_v
+
+    if dt > 0 and delta >= 0, do: delta / dt, else: nil
+  end
+
+  defp counter_rate_mbps(prev_v, cur_v, prev_ts, cur_ts) do
+    case counter_rate(prev_v, cur_v, prev_ts, cur_ts) do
+      nil -> nil
+      mb_s -> mb_s * 8
+    end
+  end
+
+  # Busy% per core from cumulative jiffy deltas:
+  # busy = 1 - (idle+iowait delta)/(total delta). Fixed layout per
+  # SysInfo.parse_cpu_per_core/1: [user, nice, system, idle, iowait, ...].
+  defp per_core_pcts(nil, _), do: nil
+  defp per_core_pcts(_, nil), do: nil
+
+  defp per_core_pcts(prev_cores, cur_cores) do
+    count = min(length(prev_cores), length(cur_cores))
+
+    if count == 0 do
+      nil
+    else
+      pcts =
+        for i <- 0..(count - 1) do
+          prev = Enum.at(prev_cores, i)
+          cur = Enum.at(cur_cores, i)
+          total_delta = Enum.sum(cur) - Enum.sum(prev)
+          idle_delta = at(cur, 3) + at(cur, 4) - (at(prev, 3) + at(prev, 4))
+
+          if total_delta > 0 and idle_delta >= 0 do
+            max(1.0 - idle_delta / total_delta, 0.0) * 100
+          end
+        end
+
+      if Enum.all?(pcts, &is_nil/1), do: nil, else: pcts
+    end
+  end
+
+  defp at(list, idx), do: Enum.at(list, idx, 0)
 
   # --- aggregation helpers ---
 
@@ -274,8 +535,11 @@ defmodule Marsad.Metrics do
     if total > 0, do: used / total * 100, else: 0.0
   end
 
+  # The stored disk_pct comes straight from `df`'s Use% column (which
+  # accounts for reserved blocks, so used/total would differ). It is an
+  # integer at the source; widened to float for a uniform chart payload.
   defp disk_pct_value(%Snapshot{} = s) do
-    (s.disk_pct || 0) |> max(0) |> min(100)
+    ((s.disk_pct || 0) |> max(0) |> min(100)) * 1.0
   end
 
   # DateTime.truncate/2 has no :hour unit, so floor manually.

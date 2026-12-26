@@ -17,6 +17,10 @@ defmodule Marsad.Metrics.Snapshot do
     field :cpu_per_core, :string
     field :net_rx_mb, :float
     field :net_tx_mb, :float
+    field :swap_total_mb, :integer
+    field :swap_used_mb, :integer
+    field :disk_read_mb, :float
+    field :disk_write_mb, :float
     field :docker_stats, :string
 
     timestamps(type: :utc_datetime, updated_at: false)
@@ -39,6 +43,10 @@ defmodule Marsad.Metrics.Snapshot do
       :cpu_per_core,
       :net_rx_mb,
       :net_tx_mb,
+      :swap_total_mb,
+      :swap_used_mb,
+      :disk_read_mb,
+      :disk_write_mb,
       :docker_stats
     ])
     |> validate_required([:server_id, :load1, :cores, :mem_total_mb, :mem_used_mb])

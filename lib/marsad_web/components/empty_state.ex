@@ -11,12 +11,15 @@ defmodule MarsadWeb.Components.EmptyState do
 
   def empty_state(assigns) do
     ~H"""
-    <div id={@id} class={["flex flex-col items-center justify-center py-16 px-4 text-center", @class]}>
-      <div class="w-20 h-20 rounded-full bg-gray-800 flex items-center justify-center mb-4">
-        <.icon name={@icon} class="w-10 h-10 text-gray-600" />
+    <div
+      id={@id}
+      class={["flex flex-col items-center justify-center px-4 py-16 text-center", @class]}
+    >
+      <div class="mb-4 flex size-16 items-center justify-center rounded-2xl bg-base-content/[0.06] ring-1 ring-base-content/10">
+        <.icon name={@icon} class="size-8 text-base-content/40" />
       </div>
-      <h3 class="text-lg font-semibold mb-2">{@title}</h3>
-      <p class="text-sm text-gray-400 max-w-md mb-6">{@description}</p>
+      <h3 class="mb-2 text-base font-semibold tracking-tight text-base-content">{@title}</h3>
+      <p class="mb-6 max-w-md text-sm text-base-content/60">{@description}</p>
       <.action_button :if={@action} action={@action} />
     </div>
     """

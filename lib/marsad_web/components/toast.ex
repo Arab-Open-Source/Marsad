@@ -19,7 +19,7 @@ defmodule MarsadWeb.Components.Toast do
       class="fixed bottom-4 right-4 z-[9999] max-w-md pointer-events-auto"
     >
       <div class={[
-        "flex items-start gap-3 p-4 rounded-lg shadow-xl border backdrop-blur-sm",
+        "flex items-start gap-3 p-4 rounded-2xl shadow-xl border backdrop-blur-sm",
         "animate-slide-up transition-all duration-200",
         toast_classes(@type)
       ]}>
@@ -30,8 +30,10 @@ defmodule MarsadWeb.Components.Toast do
         </div>
         <button
           :if={@closable}
+          type="button"
+          aria-label="Dismiss notification"
           phx-click={hide_toast(@id)}
-          class="flex-shrink-0 hover:opacity-70 transition-opacity"
+          class="flex-shrink-0 cursor-pointer transition-opacity hover:opacity-70"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
         </button>
@@ -40,10 +42,17 @@ defmodule MarsadWeb.Components.Toast do
     """
   end
 
-  defp toast_classes(:success), do: "bg-green-500/10 border-green-500/20 text-green-400"
-  defp toast_classes(:error), do: "bg-red-500/10 border-red-500/20 text-red-400"
-  defp toast_classes(:warning), do: "bg-yellow-500/10 border-yellow-500/20 text-yellow-400"
-  defp toast_classes(:info), do: "bg-blue-500/10 border-blue-500/20 text-blue-400"
+  defp toast_classes(:success),
+    do: "bg-emerald-600/10 border-emerald-600/25 text-emerald-700 dark:text-emerald-300"
+
+  defp toast_classes(:error),
+    do: "bg-red-600/10 border-red-600/25 text-red-700 dark:text-red-300"
+
+  defp toast_classes(:warning),
+    do: "bg-amber-600/10 border-amber-600/25 text-amber-700 dark:text-amber-300"
+
+  defp toast_classes(:info),
+    do: "bg-sky-600/10 border-sky-600/25 text-sky-700 dark:text-sky-300"
 
   defp toast_icon(:success), do: "hero-check-circle"
   defp toast_icon(:error), do: "hero-x-circle"

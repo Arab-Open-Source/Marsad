@@ -219,26 +219,26 @@ defmodule MarsadWeb.SnippetsLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} show_nav active_nav={:snippets}>
-      <div id="snippets-page" class="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6">
+      <div id="snippets-page" class="marsad-page-in w-full">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p class="text-xs font-semibold uppercase tracking-widest text-base-content/50">
-              Marsad · Fleet
-            </p>
-            <h1 class="mt-1 text-3xl font-bold tracking-tight">Runbooks</h1>
-            <p class="mt-1 text-sm text-base-content/60">
+            <p class="marsad-eyebrow">Marsad · Fleet</p>
+            <h1 class="marsad-page-title">Runbooks</h1>
+            <p class="marsad-page-sub">
               Reusable commands with variables — run them on one or many servers.
             </p>
           </div>
-          <div class="flex gap-2">
-            <button id="snippet-new" phx-click="new" class="btn btn-primary gap-2">
+          <div class="flex flex-wrap gap-2">
+            <button id="snippet-new" phx-click="new" class="btn btn-primary gap-2 shadow-sm">
               <.icon name="hero-plus" class="size-4" /> New runbook
             </button>
             <.link
               navigate={~p"/desktop"}
               id="snippets-back-desktop"
-              class="btn btn-ghost border border-base-content/15"
-            >← Desktop</.link>
+              class="btn btn-ghost gap-2 border border-base-content/15"
+            >
+              <.icon name="hero-arrow-left" class="size-4" /> Desktop
+            </.link>
           </div>
         </div>
 
@@ -247,107 +247,154 @@ defmodule MarsadWeb.SnippetsLive do
             for={@form}
             id="snippet-form"
             phx-submit="save"
-            class="mt-6 grid gap-4 rounded-2xl border border-base-content/10 bg-base-100 p-5 md:grid-cols-2"
+            class="marsad-card mt-6 grid gap-4 p-5 sm:p-6 md:grid-cols-2"
           >
             <label>
-              <span class="mb-1 block text-xs font-medium text-base-content/60">Name</span>
+              <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                Name
+              </span>
               <.input field={@form[:name]} placeholder="e.g. Check disk usage" />
             </label>
             <label>
-              <span class="mb-1 block text-xs font-medium text-base-content/60">Category</span>
+              <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                Category
+              </span>
               <.input field={@form[:category]} placeholder="general" />
             </label>
             <label class="md:col-span-2">
-              <span class="mb-1 block text-xs font-medium text-base-content/60">Description</span>
+              <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                Description
+              </span>
               <.input field={@form[:description]} placeholder="What does this runbook do?" />
             </label>
             <label class="md:col-span-2">
-              <span class="mb-1 block text-xs font-medium text-base-content/60">Command — use {"{{name}}"} for variables</span>
+              <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                Command — use <code class="font-mono normal-case">{"{{name}}"}</code> for variables
+              </span>
               <.input field={@form[:command]} type="textarea" rows={4} class="font-mono" />
             </label>
             <label class="md:col-span-2">
-              <span class="mb-1 block text-xs font-medium text-base-content/60">Variables (auto-detected from command, or comma-separated)</span>
+              <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                Variables (auto-detected from command, or comma-separated)
+              </span>
               <.input field={@form[:variables]} placeholder="host, path" />
             </label>
             <div class="flex gap-2 md:col-span-2">
-              <button type="submit" id="snippet-save" class="btn btn-primary btn-sm">Save</button>
+              <button type="submit" id="snippet-save" class="btn btn-primary btn-sm shadow-sm">
+                <.icon name="hero-check" class="size-4" /> Save runbook
+              </button>
               <button
                 type="button"
                 id="snippet-cancel"
                 phx-click="cancel-form"
-                class="btn btn-ghost btn-sm"
-              >Cancel</button>
+                class="btn btn-ghost btn-sm border border-base-content/15"
+              >
+                Cancel
+              </button>
             </div>
           </.form>
         <% end %>
 
         <div class="mt-6 grid gap-5 lg:grid-cols-[320px_1fr]">
           <%!-- Runbook list --%>
-          <div
-            id="snippet-list"
-            class="h-fit overflow-hidden rounded-2xl border border-base-content/10 bg-base-100"
-          >
+          <div id="snippet-list" class="marsad-card h-fit overflow-hidden">
             <div
               :for={snippet <- @snippets}
               id={"snippet-#{snippet.id}"}
               class={[
-                "flex items-start gap-2 border-b border-base-content/5 p-3 last:border-0",
-                @selected && @selected.id == snippet.id && "bg-[color:var(--marsad-accent)]/10"
+                "flex items-start gap-1.5 border-b border-base-content/8 p-3 transition-colors last:border-0 hover:bg-base-content/[0.03] sm:p-3.5",
+                @selected && @selected.id == snippet.id &&
+                  "bg-[color:var(--marsad-accent,var(--color-primary))]/10 shadow-[inset_3px_0_0_var(--marsad-accent,var(--color-primary))]"
               ]}
             >
-              <button phx-click="select" phx-value-id={snippet.id} class="min-w-0 flex-1 text-left">
-                <span class="block truncate text-sm font-semibold">{snippet.name}</span>
-                <span class="block truncate text-xs text-base-content/50">{snippet.description}</span>
+              <button
+                phx-click="select"
+                phx-value-id={snippet.id}
+                aria-current={@selected && @selected.id == snippet.id && "true"}
+                class="min-w-0 flex-1 rounded-md text-left"
+              >
+                <span class="flex items-center gap-2">
+                  <span class="min-w-0 flex-1 truncate text-sm font-semibold">{snippet.name}</span>
+                  <span
+                    :if={snippet.category}
+                    class="shrink-0 rounded-full bg-base-200 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-base-content/55 uppercase"
+                  >
+                    {snippet.category}
+                  </span>
+                </span>
+                <span class="mt-0.5 block truncate text-xs text-base-content/50">
+                  {snippet.description}
+                </span>
               </button>
               <button
                 id={"snippet-edit-#{snippet.id}"}
                 phx-click="edit"
                 phx-value-id={snippet.id}
                 title="Edit"
-                class="rounded p-1 text-base-content/50 hover:bg-base-content/10"
+                aria-label={"Edit runbook #{snippet.name}"}
+                class="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-base-content/50 transition hover:bg-base-content/10 hover:text-base-content"
               >
-                <.icon name="hero-pencil" class="size-3.5" />
+                <.icon name="hero-pencil" class="size-4" />
               </button>
               <button
                 id={"snippet-delete-#{snippet.id}"}
                 phx-click="delete"
                 phx-value-id={snippet.id}
                 title="Delete"
-                class="rounded p-1 text-base-content/50 hover:bg-error/10 hover:text-error"
+                aria-label={"Delete runbook #{snippet.name}"}
+                class="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-base-content/50 transition hover:bg-error/10 hover:text-error"
               >
-                <.icon name="hero-trash" class="size-3.5" />
+                <.icon name="hero-trash" class="size-4" />
               </button>
             </div>
-            <div :if={@snippets == []} class="p-6 text-center text-sm text-base-content/50">
-              No runbooks saved yet.
+            <div :if={@snippets == []} class="px-6 py-12 text-center">
+              <span class="mx-auto flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <.icon name="hero-command-line" class="size-6" />
+              </span>
+              <p class="mt-3 text-sm font-medium text-base-content/70">No runbooks yet</p>
+              <p class="mt-1 text-sm text-base-content/50">
+                Create your first reusable command with “New runbook”.
+              </p>
             </div>
           </div>
 
           <%!-- Run panel --%>
-          <div
-            :if={@selected}
-            id="snippet-run-panel"
-            class="rounded-2xl border border-base-content/10 bg-base-100 p-5"
-          >
-            <h2 class="text-xl font-semibold">{@selected.name}</h2>
-            <p :if={@selected.description} class="mt-1 text-sm text-base-content/60">
-              {@selected.description}
-            </p>
-            <pre class="mt-4 overflow-x-auto rounded-xl bg-base-200/70 p-3 font-mono text-xs"><code>{@selected.command}</code></pre>
+          <div :if={@selected} id="snippet-run-panel" class="marsad-card p-5 sm:p-6">
+            <div class="flex flex-wrap items-start gap-3">
+              <div class="min-w-0 flex-1">
+                <h2 class="text-xl font-semibold tracking-tight">{@selected.name}</h2>
+                <p :if={@selected.description} class="mt-1 text-sm text-base-content/60">
+                  {@selected.description}
+                </p>
+              </div>
+              <span
+                :if={@selected.category}
+                class="badge badge-ghost badge-sm font-medium uppercase"
+              >
+                {@selected.category}
+              </span>
+            </div>
+
+            <div class="mt-4 flex items-center gap-2 text-[11px] font-semibold tracking-wider text-base-content/45 uppercase">
+              <.icon name="hero-command-line" class="size-4" /> Command
+            </div>
+            <pre class="marsad-codeblock mt-2"><code>{@selected.command}</code></pre>
 
             <.form
               for={@run_form}
               id="snippet-run-form"
               phx-change="run-input"
               phx-submit="run"
-              class="mt-5 grid gap-4"
+              class="mt-6 grid gap-5"
             >
               <div>
-                <span class="mb-2 block text-xs font-semibold uppercase tracking-wide text-base-content/50">Target servers</span>
-                <div class="flex flex-wrap gap-3">
+                <span class="mb-2.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+                  Target servers
+                </span>
+                <div class="flex flex-wrap gap-2.5">
                   <label
                     :for={server <- @servers}
-                    class="flex items-center gap-2 rounded-lg border border-base-content/10 px-3 py-1.5 text-sm"
+                    class="flex cursor-pointer items-center gap-2 rounded-xl border border-base-content/12 bg-base-200/50 px-3 py-2 text-sm transition hover:border-base-content/25 has-checked:border-primary has-checked:bg-primary/10"
                   >
                     <input
                       type="checkbox"
@@ -358,59 +405,70 @@ defmodule MarsadWeb.SnippetsLive do
                     />
                     {server.name}
                   </label>
-                  <span :if={@servers == []} class="text-sm text-base-content/50">No servers configured.</span>
+                  <span :if={@servers == []} class="text-sm text-base-content/50">
+                    No servers configured.
+                  </span>
                 </div>
               </div>
 
               <div :if={Snippet.variable_list(@selected) != []} class="grid gap-3 sm:grid-cols-2">
                 <label :for={var <- Snippet.variable_list(@selected)}>
-                  <span class="mb-1 block font-mono text-xs text-base-content/60">{var}</span>
+                  <span class="mb-1.5 inline-block rounded-md bg-base-200 px-1.5 py-0.5 font-mono text-xs text-base-content/70">
+                    {var}
+                  </span>
                   <input
                     type="text"
                     name={var}
                     value={Map.get(@values, var, "")}
                     placeholder={var}
-                    class="input input-bordered input-sm w-full font-mono"
+                    class="input input-sm w-full font-mono"
                   />
                 </label>
               </div>
 
-              <div>
+              <div class="flex items-center gap-3 border-t border-base-content/10 pt-5">
                 <button
                   type="submit"
                   id="snippet-run"
                   phx-disable-with="Running…"
-                  class="btn btn-primary btn-sm gap-2"
+                  class="btn btn-primary gap-2 shadow-sm"
                   disabled={@run_busy}
                 >
                   <.icon name="hero-play" class="size-4" /> Run on selected servers
                 </button>
+                <span :if={@run_busy} class="flex items-center gap-2 text-sm text-base-content/55">
+                  <.icon name="hero-arrow-path" class="size-4 motion-safe:animate-spin" /> Running…
+                </span>
               </div>
             </.form>
 
-            <div :if={@results} id="snippet-results" class="mt-5 space-y-3">
+            <div :if={@results} id="snippet-results" class="mt-6 space-y-3">
               <div
                 :for={result <- @results}
-                class="rounded-xl border border-base-content/10 bg-base-200/40 p-3"
+                class="marsad-card overflow-hidden"
               >
-                <div class="mb-1 flex items-center justify-between">
-                  <span class="text-sm font-semibold">{result.server}</span>
+                <div class="flex items-center justify-between gap-3 border-b border-base-content/8 bg-base-200/60 px-4 py-2.5">
+                  <span class="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                    <.icon name="hero-server" class="size-4 shrink-0 text-base-content/40" />
+                    <span class="truncate">{result.server}</span>
+                  </span>
                   <span class={[
-                    "badge badge-sm",
+                    "badge badge-sm gap-1.5 font-medium",
                     result.ok && "badge-success",
                     !result.ok && "badge-error"
                   ]}>
+                    <span class="size-1.5 rounded-full bg-current"></span>
                     {if result.ok, do: "ok", else: "failed"}
                   </span>
                 </div>
-                <pre class="max-h-72 overflow-auto whitespace-pre-wrap font-mono text-xs text-base-content/70"><code>{result.output}</code></pre>
+                <pre class="marsad-codeblock max-h-72 overflow-auto rounded-none whitespace-pre-wrap shadow-none"><code>{result.output}</code></pre>
               </div>
             </div>
           </div>
 
           <div
             :if={!@selected}
-            class="rounded-2xl border border-dashed border-base-content/20 p-10 text-center text-sm text-base-content/50"
+            class="marsad-card border-dashed p-10 text-center text-sm text-base-content/50"
           >
             Select a runbook to run it.
           </div>

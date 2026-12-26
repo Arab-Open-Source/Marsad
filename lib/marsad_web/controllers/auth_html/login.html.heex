@@ -1,47 +1,71 @@
 <Layouts.app flash={@flash}>
-  <div class="mx-auto w-full max-w-md py-10">
-    <div class="mb-6 flex items-center gap-3">
-      <img src={~p"/images/logo.png"} alt="Marsad" class="h-11 w-11 object-contain" />
-      <div>
-        <p class="text-lg font-bold tracking-tight">Marsad OS</p>
-        <p class="text-xs text-base-content/60">Sign in to continue</p>
-      </div>
-    </div>
-
-    <div class="card bg-base-100 border border-base-content/10 shadow-xl">
-      <div class="card-body">
-        <h1 id="auth-title" class="card-title">Sign in</h1>
-        <.form for={@form} id="login-form" action={~p"/login"} method="post">
-          <.input
-            field={@form[:username]}
-            type="text"
-            label="Username"
-            autocomplete="username"
-            required
+  <div class="marsad-auth-bg marsad-page-in -mx-4 -mt-6 px-4 py-10 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+    <div class="mx-auto w-full max-w-md">
+      <div class="mb-6 flex items-center gap-3">
+        <span class="flex size-12 items-center justify-center rounded-2xl bg-base-100 shadow-sm ring-1 ring-base-content/10">
+          <img
+            src={~p"/images/logo.png"}
+            alt=""
+            class="hidden size-9 object-contain [[data-theme=dark]_&]:block"
           />
-          <.input
-            field={@form[:password]}
-            type="password"
-            label="Password"
-            autocomplete="current-password"
-            required
+          <img
+            src={~p"/images/logo-light.png"}
+            alt=""
+            class="hidden size-9 object-contain [[data-theme=light]_&]:block"
           />
-          <p :if={@error} id="login-error" role="alert" class="text-sm text-error">{@error}</p>
-          <button type="submit" id="login-submit" class="btn btn-primary w-full mt-2">
-            Sign in
-          </button>
-        </.form>
-        <p class="mt-3 text-sm text-base-content/60">
-          First time here?
-          <.link href={~p"/setup"} class="link link-primary">
-            Create the admin account
-          </.link>
-        </p>
+        </span>
+        <div>
+          <p class="text-lg font-bold tracking-tight">Marsad OS</p>
+          <p class="mt-0.5 text-xs text-base-content/60">Sign in to continue</p>
+        </div>
       </div>
-    </div>
 
-    <p class="mt-4 text-center text-xs text-base-content/50">
-      <.link navigate={~p"/offline"} class="link">Connection troubles? Open the offline page</.link>
-    </p>
+      <div class="marsad-card shadow-xl shadow-black/5">
+        <div class="card-body">
+          <h1 id="auth-title" class="card-title tracking-tight">Sign in</h1>
+          <.form for={@form} id="login-form" action={~p"/login"} method="post">
+            <.input
+              field={@form[:username]}
+              type="text"
+              label="Username"
+              autocomplete="username"
+              required
+            />
+            <.input
+              field={@form[:password]}
+              type="password"
+              label="Password"
+              autocomplete="current-password"
+              required
+            />
+            <p
+              :if={@error}
+              id="login-error"
+              role="alert"
+              class="flex items-start gap-2 rounded-xl bg-error/10 px-3 py-2.5 text-sm font-medium text-error"
+            >
+              <.icon name="hero-exclamation-circle" class="mt-0.5 size-4 shrink-0" />{@error}
+            </p>
+            <button
+              type="submit"
+              id="login-submit"
+              class="btn btn-primary mt-2 w-full gap-2 shadow-sm"
+            >
+              <.icon name="hero-arrow-right-on-rectangle" class="size-4" /> Sign in
+            </button>
+          </.form>
+          <p class="mt-3 text-sm text-base-content/60">
+            First time here?
+            <.link href={~p"/setup"} class="link link-primary">
+              Create the admin account
+            </.link>
+          </p>
+        </div>
+      </div>
+
+      <p class="mt-4 text-center text-xs text-base-content/50">
+        <.link navigate={~p"/offline"} class="link">Connection troubles? Open the offline page</.link>
+      </p>
+    </div>
   </div>
 </Layouts.app>

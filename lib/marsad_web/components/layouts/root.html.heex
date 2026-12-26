@@ -3,8 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111827" />
+    <meta name="description" content="Marsad — self-hosted SSH fleet console for Linux servers" />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <.live_title default="Marsad" suffix=" · Phoenix Framework" phx-no-format>{assigns[:page_title]}</.live_title>
+    <.live_title default="Marsad" suffix=" · Fleet console" phx-no-format>{assigns[:page_title]}</.live_title>
     <link rel="icon" type="image/png" href={~p"/images/logo.png"} />
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"}>

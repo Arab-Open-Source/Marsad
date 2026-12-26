@@ -21,6 +21,11 @@ defmodule Marsad.Fleet.SysInfo do
           disks: [map()] | nil,
           net_rx_mb: float() | nil,
           net_tx_mb: float() | nil,
+          swap_total_mb: non_neg_integer(),
+          swap_used_mb: non_neg_integer(),
+          disk_read_mb: float(),
+          disk_write_mb: float(),
+          cpu_per_core: [[non_neg_integer()]],
           uptime: binary(),
           hostname: binary(),
           kernel: binary(),
@@ -59,16 +64,19 @@ defmodule Marsad.Fleet.SysInfo do
     echo __MARSAD_DFALL__; df -m 2>/dev/null | head -20; \
     echo __MARSAD_DF__; df -m /; \
     echo __MARSAD_NET__; cat /proc/net/dev 2>/dev/null || echo ''; \
+    echo __MARSAD_CPU__; grep -E '^cpu[0-9]' /proc/stat 2>/dev/null || echo ''; \
+    echo __MARSAD_DISKIO__; cat /proc/diskstats 2>/dev/null || echo ''; \
     echo __MARSAD_MISC__; uptime -p; hostname; uname -r; echo __MARSAD_END__\
     """
   end
 
   @doc """
-  Splits batched output into `%{load, cores, mem, disk_all, disk, net, misc}`.
-  Pure — unit tested.
+  Splits batched output into sections. New-style batches carry CPU and
+  DISKIO sections; legacy batches (no such markers) still parse, with
+  those sections simply absent. Pure — unit tested.
   """
   def parse_batched(out) when is_binary(out) do
-    markers = ["LOAD", "CORES", "MEM", "DFALL", "DF", "NET", "MISC"]
+    markers = ["LOAD", "CORES", "MEM", "DFALL", "DF", "NET", "CPU", "DISKIO", "MISC"]
 
     pattern =
       markers
@@ -78,9 +86,7 @@ defmodule Marsad.Fleet.SysInfo do
     parts = String.split(out, ~r/#{pattern}/, trim: true)
 
     case parts do
-      [load, cores, mem, disk_all, disk, net, misc | _] ->
-        misc = String.replace(misc, "__MARSAD_END__", "")
-
+      [load, cores, mem, disk_all, disk, net, cpu, diskio, misc | _] ->
         {:ok,
          %{
            load: load,
@@ -89,7 +95,21 @@ defmodule Marsad.Fleet.SysInfo do
            disk_all: disk_all,
            disk: disk,
            net: net,
-           misc: misc
+           cpu: cpu,
+           diskio: diskio,
+           misc: String.replace(misc, "__MARSAD_END__", "")
+         }}
+
+      [load, cores, mem, disk_all, disk, net, misc | _] ->
+        {:ok,
+         %{
+           load: load,
+           cores: cores,
+           mem: mem,
+           disk_all: disk_all,
+           disk: disk,
+           net: net,
+           misc: String.replace(misc, "__MARSAD_END__", "")
          }}
 
       _ ->
@@ -97,26 +117,26 @@ defmodule Marsad.Fleet.SysInfo do
     end
   end
 
-  defp assemble(%{
-         load: load,
-         cores: cores,
-         mem: mem,
-         disk_all: disk_all,
-         disk: disk,
-         net: net,
-         misc: misc
-       }) do
-    with {:ok, parsed} <- parse(load, cores, mem, disk, misc) do
-      disks = parse_disks(disk_all)
-      net_stats = parse_net(net)
+  defp assemble(sections) do
+    with {:ok, parsed} <-
+           parse(sections.load, sections.cores, sections.mem, sections.disk, sections.misc) do
+      disks = parse_disks(sections.disk_all)
+      net_stats = parse_net(sections.net)
+      [swap_total, swap_used] = parse_swap(sections.mem)
+      disk_io = parse_diskstats(Map.get(sections, :diskio) || "")
 
       {:ok,
        parsed
        |> Map.put(:taken_at, DateTime.utc_now())
-       |> Map.put(:cores_raw, String.trim(cores))
+       |> Map.put(:cores_raw, String.trim(sections.cores))
        |> Map.put(:disks, disks)
        |> Map.put(:net_rx_mb, net_stats.rx_mb)
-       |> Map.put(:net_tx_mb, net_stats.tx_mb)}
+       |> Map.put(:net_tx_mb, net_stats.tx_mb)
+       |> Map.put(:swap_total_mb, swap_total)
+       |> Map.put(:swap_used_mb, swap_used)
+       |> Map.put(:disk_read_mb, disk_io.read_mb)
+       |> Map.put(:disk_write_mb, disk_io.write_mb)
+       |> Map.put(:cpu_per_core, parse_cpu_per_core(Map.get(sections, :cpu) || ""))}
     end
   end
 
@@ -131,8 +151,12 @@ defmodule Marsad.Fleet.SysInfo do
            Fleet.exec(server_id, "cat /proc/net/dev 2>/dev/null || echo ''"),
          {:ok, %{stdout: misc}} <- Fleet.exec(server_id, "uptime -p; hostname; uname -r"),
          {:ok, parsed} <- parse(load, cores, mem, disk, misc) do
+      # Legacy fallback stays at the original 7 round-trips: swap comes free
+      # from the `free -m` output, while per-core/disk-io stay empty/zero
+      # (charts handle absent data; unusual shells get the essentials).
       disks = parse_disks(disk_all)
       net_stats = parse_net(net)
+      [swap_total, swap_used] = parse_swap(mem)
 
       {:ok,
        parsed
@@ -140,7 +164,12 @@ defmodule Marsad.Fleet.SysInfo do
        |> Map.put(:cores_raw, String.trim(cores))
        |> Map.put(:disks, disks)
        |> Map.put(:net_rx_mb, net_stats.rx_mb)
-       |> Map.put(:net_tx_mb, net_stats.tx_mb)}
+       |> Map.put(:net_tx_mb, net_stats.tx_mb)
+       |> Map.put(:swap_total_mb, swap_total)
+       |> Map.put(:swap_used_mb, swap_used)
+       |> Map.put(:disk_read_mb, 0.0)
+       |> Map.put(:disk_write_mb, 0.0)
+       |> Map.put(:cpu_per_core, [])}
     end
   end
 
@@ -373,6 +402,98 @@ defmodule Marsad.Fleet.SysInfo do
       end)
 
     %{rx_mb: Float.round(rx / 1_048_576, 1), tx_mb: Float.round(tx / 1_048_576, 1)}
+  end
+
+  @doc """
+  Parses the `Swap:` row of `free -m` into `[total_mb, used_mb]`.
+  Missing/garbled row → `[0, 0]` (swapless servers report zero, never error).
+  """
+  @spec parse_swap(binary()) :: [non_neg_integer()]
+  def parse_swap(out) do
+    row = out |> String.split("\n") |> Enum.find(&String.starts_with?(&1, "Swap:"))
+
+    case row && String.split(row) do
+      ["Swap:", total, used | _] ->
+        with {t, ""} <- Integer.parse(total),
+             {u, ""} <- Integer.parse(used) do
+          [t, u]
+        else
+          _ -> [0, 0]
+        end
+
+      _ ->
+        [0, 0]
+    end
+  end
+
+  @doc """
+  Parses `grep -E '^cpu[0-9]' /proc/stat` into cumulative per-core jiffies:
+  `[[user, nice, system, idle, iowait, irq, softirq, steal], ...]` ordered
+  by core index. Usage percentages are derived later by diffing consecutive
+  snapshots (see `Marsad.Metrics.per_core_chart_data/2`), so no remote
+  sampling delay is introduced here. Pure.
+  """
+  @spec parse_cpu_per_core(binary()) :: [[non_neg_integer()]]
+  def parse_cpu_per_core(out) do
+    out
+    |> String.split("\n", trim: true)
+    |> Enum.flat_map(fn line ->
+      case String.split(line) do
+        [label | fields] ->
+          if Regex.match?(~r/^cpu\d+$/, label) do
+            nums =
+              fields
+              |> Enum.map(fn f ->
+                case Integer.parse(f) do
+                  {n, ""} -> n
+                  _ -> 0
+                end
+              end)
+
+            [Enum.take(nums, 8)]
+          else
+            []
+          end
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  @doc """
+  Sums sectors read/written from `/proc/diskstats` over whole-disk devices
+  (`sda`, `vdb`, `nvme0n1`, `mmcblk0`, …; partitions and loop/ram devices
+  excluded) into cumulative MB since boot. Pure.
+  """
+  @spec parse_diskstats(binary()) :: %{read_mb: float(), write_mb: float()}
+  def parse_diskstats(out) do
+    {read_sectors, write_sectors} =
+      out
+      |> String.split("\n", trim: true)
+      |> Enum.reduce({0, 0}, fn line, {racc, wacc} ->
+        case String.split(line) do
+          [_major, _minor, name, _rc, _rm, sectors_read, _rt, _wc, _wm, sectors_written | _] ->
+            if Regex.match?(~r/^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)$/, name) do
+              with {r, ""} <- Integer.parse(sectors_read),
+                   {w, ""} <- Integer.parse(sectors_written) do
+                {racc + r, wacc + w}
+              else
+                _ -> {racc, wacc}
+              end
+            else
+              {racc, wacc}
+            end
+
+          _ ->
+            {racc, wacc}
+        end
+      end)
+
+    %{
+      read_mb: Float.round(read_sectors * 512 / 1_048_576, 1),
+      write_mb: Float.round(write_sectors * 512 / 1_048_576, 1)
+    }
   end
 
   @doc "0.0–1.0+ load relative to core count (for bars)."

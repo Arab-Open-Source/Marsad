@@ -26,7 +26,7 @@ import {hooks as colocatedHooks} from "phoenix-colocated/marsad"
 import topbar from "../vendor/topbar"
 import { XtermTerminal } from "./hooks/terminal"
 import { CodeEditor } from "./hooks/code_editor"
-import { ChartHook } from "./hooks/chart"
+import { TimelineHook } from "./hooks/timeline"
 import { ConnectionStatus } from "./hooks/connection_status"
 import { Toast } from "./hooks/toast"
 const AutoFocus = { mounted() { this.el.focus() } }
@@ -41,7 +41,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, XtermTerminal, CodeEditor, ChartHook, ConnectionStatus, Toast, AutoFocus, PrintButton},
+  hooks: {...colocatedHooks, XtermTerminal, CodeEditor, TimelineHook, ConnectionStatus, Toast, AutoFocus, PrintButton},
 })
 
 // Show progress bar on live navigation and form submits

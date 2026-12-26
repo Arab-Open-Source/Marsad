@@ -97,23 +97,21 @@ defmodule MarsadWeb.ActivityLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} show_nav active_nav={:activity}>
-      <div id="activity-page" class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+      <div id="activity-page" class="marsad-page-in w-full">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p class="text-xs font-semibold uppercase tracking-widest text-base-content/50">
-              Marsad · Fleet
-            </p>
-            <h1 class="mt-1 text-3xl font-bold tracking-tight">Activity timeline</h1>
-            <p class="mt-1 text-sm text-base-content/60">
+            <p class="marsad-eyebrow">Marsad · Fleet</p>
+            <h1 class="marsad-page-title">Activity timeline</h1>
+            <p class="marsad-page-sub">
               Who did what, where, and when — up to the last 200 events.
             </p>
           </div>
           <.link
             navigate={~p"/desktop"}
             id="activity-back-desktop"
-            class="btn btn-ghost border border-base-content/15"
+            class="btn btn-ghost gap-2 border border-base-content/15"
           >
-            ← Desktop
+            <.icon name="hero-arrow-left" class="size-4" /> Desktop
           </.link>
         </div>
 
@@ -121,22 +119,28 @@ defmodule MarsadWeb.ActivityLive do
           for={@form}
           id="activity-filters"
           phx-change="filter"
-          class="mt-6 flex flex-wrap items-end gap-3 rounded-2xl border border-base-content/10 bg-base-100 p-4"
+          class="marsad-card mt-6 flex flex-wrap items-end gap-3 p-4 sm:p-5"
         >
           <label class="min-w-52 flex-1">
-            <span class="mb-1 block text-xs font-medium text-base-content/60">Search</span>
+            <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+              Search
+            </span>
             <.input field={@form[:search]} type="search" placeholder="action, server, details…" />
           </label>
-          <label class="w-48">
-            <span class="mb-1 block text-xs font-medium text-base-content/60">Server</span>
+          <label class="w-full sm:w-48">
+            <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+              Server
+            </span>
             <.input
               field={@form[:server_id]}
               type="select"
               options={[{"All servers", ""} | for(s <- @servers, do: {s.name, to_string(s.id)})]}
             />
           </label>
-          <label class="w-40">
-            <span class="mb-1 block text-xs font-medium text-base-content/60">Result</span>
+          <label class="w-full sm:w-44">
+            <span class="mb-1.5 block text-[11px] font-semibold tracking-wider text-base-content/55 uppercase">
+              Result
+            </span>
             <.input
               field={@form[:result]}
               type="select"
@@ -147,40 +151,56 @@ defmodule MarsadWeb.ActivityLive do
             type="button"
             id="activity-clear"
             phx-click="clear-filters"
-            class="btn btn-ghost btn-sm"
-          >Clear</button>
+            class="btn btn-ghost btn-sm mb-2 gap-1.5 border border-base-content/15"
+          >
+            <.icon name="hero-x-mark" class="size-4" /> Clear
+          </button>
         </.form>
 
-        <div
-          id="activity-list"
-          class="mt-5 overflow-hidden rounded-2xl border border-base-content/10 bg-base-100"
-        >
+        <div id="activity-list" class="marsad-card mt-5 overflow-hidden">
           <div
             :for={log <- @logs}
             id={"activity-#{log.id}"}
-            class="grid grid-cols-[auto_1fr_auto] items-start gap-x-4 gap-y-1 border-b border-base-content/5 px-4 py-3 last:border-0 sm:grid-cols-[110px_150px_1fr_auto]"
+            class="grid grid-cols-[auto_1fr_auto] items-start gap-x-4 gap-y-1 border-b border-base-content/8 px-4 py-3.5 transition-colors last:border-0 hover:bg-base-content/[0.03] sm:grid-cols-[118px_160px_1fr_auto] sm:px-5"
           >
-            <span class="font-mono text-xs text-base-content/50">{Calendar.strftime(
-              log.inserted_at,
-              "%m/%d %H:%M:%S"
-            )}</span>
-            <span class="truncate text-sm font-semibold">{(log.server && log.server.name) ||
-              "deleted server"}</span>
+            <span class="pt-0.5 font-mono text-xs text-base-content/45 tabular-nums">
+              {Calendar.strftime(log.inserted_at, "%m/%d %H:%M:%S")}
+            </span>
+            <span class="truncate text-sm font-semibold">
+              {(log.server && log.server.name) || "deleted server"}
+            </span>
             <span class="min-w-0">
-              <span class="text-sm">{log.action}</span>
-              <span :if={log.container} class="ml-2 font-mono text-xs text-base-content/50">{log.container}</span>
-              <span :if={log.details} class="block truncate font-mono text-xs text-base-content/50">{log.details}</span>
+              <span class="text-sm text-base-content/85">{log.action}</span>
+              <span
+                :if={log.container}
+                class="ml-2 rounded-md bg-base-200 px-1.5 py-0.5 align-middle font-mono text-[11px] text-base-content/60"
+              >
+                {log.container}
+              </span>
+              <span
+                :if={log.details}
+                class="mt-0.5 block truncate font-mono text-xs text-base-content/45"
+              >
+                {log.details}
+              </span>
             </span>
             <span class={[
-              "badge badge-sm",
+              "badge badge-sm gap-1.5 font-medium",
               result_label(log.details) == "ok" && "badge-success",
               result_label(log.details) == "failed" && "badge-error"
             ]}>
+              <span class="size-1.5 rounded-full bg-current"></span>
               {result_label(log.details)}
             </span>
           </div>
-          <div :if={@logs == []} class="px-4 py-10 text-center text-sm text-base-content/50">
-            No activity matches these filters.
+          <div :if={@logs == []} class="px-4 py-14 text-center">
+            <span class="mx-auto flex size-12 items-center justify-center rounded-2xl bg-base-200 text-base-content/40">
+              <.icon name="hero-magnifying-glass" class="size-6" />
+            </span>
+            <p class="mt-3 text-sm font-medium text-base-content/70">No matching activity</p>
+            <p class="mt-1 text-sm text-base-content/50">
+              No activity matches these filters. Try clearing them.
+            </p>
           </div>
         </div>
       </div>

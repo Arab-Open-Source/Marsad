@@ -67,7 +67,7 @@ defmodule MarsadWeb.CoreComponents do
       {@rest}
     >
       <div class={[
-        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap",
+        "alert w-80 sm:w-96 max-w-80 sm:max-w-96 text-wrap shadow-xl",
         @kind == :info && "alert-info",
         @kind == :error && "alert-error"
       ]}>
@@ -228,12 +228,16 @@ defmodule MarsadWeb.CoreComponents do
             name={@name}
             value="true"
             checked={@checked}
+            aria-invalid={@errors != [] && "true"}
+            aria-describedby={@errors != [] && @id && "#{@id}-errors"}
             class={@class || "checkbox checkbox-sm"}
             {@rest}
           />{@label}
         </span>
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <div :if={@errors != []} id={@id && "#{@id}-errors"}>
+        <.error :for={msg <- @errors}>{msg}</.error>
+      </div>
     </div>
     """
   end
@@ -246,6 +250,8 @@ defmodule MarsadWeb.CoreComponents do
         <select
           id={@id}
           name={@name}
+          aria-invalid={@errors != [] && "true"}
+          aria-describedby={@errors != [] && @id && "#{@id}-errors"}
           class={[@class || "w-full select", @errors != [] && (@error_class || "select-error")]}
           multiple={@multiple}
           {@rest}
@@ -254,7 +260,9 @@ defmodule MarsadWeb.CoreComponents do
           {Phoenix.HTML.Form.options_for_select(@options, @value)}
         </select>
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <div :if={@errors != []} id={@id && "#{@id}-errors"}>
+        <.error :for={msg <- @errors}>{msg}</.error>
+      </div>
     </div>
     """
   end
@@ -267,6 +275,8 @@ defmodule MarsadWeb.CoreComponents do
         <textarea
           id={@id}
           name={@name}
+          aria-invalid={@errors != [] && "true"}
+          aria-describedby={@errors != [] && @id && "#{@id}-errors"}
           class={[
             @class || "w-full textarea",
             @errors != [] && (@error_class || "textarea-error")
@@ -274,7 +284,9 @@ defmodule MarsadWeb.CoreComponents do
           {@rest}
         >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <div :if={@errors != []} id={@id && "#{@id}-errors"}>
+        <.error :for={msg <- @errors}>{msg}</.error>
+      </div>
     </div>
     """
   end
@@ -289,6 +301,8 @@ defmodule MarsadWeb.CoreComponents do
           type={@type}
           name={@name}
           id={@id}
+          aria-invalid={@errors != [] && "true"}
+          aria-describedby={@errors != [] && @id && "#{@id}-errors"}
           value={Phoenix.HTML.Form.normalize_value(@type, @value)}
           class={[
             @class || "w-full input",
@@ -297,7 +311,9 @@ defmodule MarsadWeb.CoreComponents do
           {@rest}
         />
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <div :if={@errors != []} id={@id && "#{@id}-errors"}>
+        <.error :for={msg <- @errors}>{msg}</.error>
+      </div>
     </div>
     """
   end

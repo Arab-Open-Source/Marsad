@@ -123,7 +123,7 @@ defmodule Marsad.MetricsRollupTest do
 
     data = Metrics.chart_data(server.id, 24 * 30)
     [cpu | _] = data.datasets
-    assert 150 in cpu.data
+    assert 150.0 in cpu.data
     assert Calendar.strftime(bucket, "%m/%d %H:%M") in data.labels
   end
 

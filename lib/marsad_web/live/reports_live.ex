@@ -41,12 +41,16 @@ defmodule MarsadWeb.ReportsLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} show_nav active_nav={:reports}>
-      <div id="reports-page" class="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+      <div id="reports-page" class="marsad-page-in w-full">
         <div class="flex flex-wrap items-start gap-4">
           <div>
-            <h1 class="text-2xl font-bold tracking-tight">Fleet report</h1>
-            <p class="mt-1 text-sm text-base-content/60">
-              Generated {Calendar.strftime(@report.generated_at, "%Y-%m-%d %H:%M UTC")}
+            <p class="marsad-eyebrow">Marsad · Fleet</p>
+            <h1 class="marsad-page-title">Fleet report</h1>
+            <p class="marsad-page-sub flex items-center gap-1.5">
+              <.icon name="hero-clock" class="size-4 text-base-content/40" /> Generated
+              <span class="font-mono text-xs tabular-nums">
+                {Calendar.strftime(@report.generated_at, "%Y-%m-%d %H:%M UTC")}
+              </span>
             </p>
           </div>
           <div class="ml-auto flex gap-2 print:hidden">
@@ -71,7 +75,7 @@ defmodule MarsadWeb.ReportsLive do
         <section
           id="report-email"
           aria-label="Email report"
-          class="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-box border border-base-content/10 bg-base-100 p-4 print:hidden"
+          class="marsad-card mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 p-4 print:hidden sm:p-5"
         >
           <div class="flex items-center gap-2">
             <.icon name="hero-envelope" class="size-4 text-base-content/60" />
@@ -114,47 +118,81 @@ defmodule MarsadWeb.ReportsLive do
           aria-label="Fleet summary"
           class="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4"
         >
-          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
-            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
-              Total hosts
-            </p>
-            <p id="report-summary-total" class="mt-1 font-mono text-2xl font-semibold">
-              {@report.summary.total}
-            </p>
+          <div class="marsad-card flex items-start justify-between p-4 sm:p-5">
+            <div>
+              <p class="text-[11px] font-semibold tracking-wider text-base-content/50 uppercase">
+                Total hosts
+              </p>
+              <p
+                id="report-summary-total"
+                class="mt-1.5 font-mono text-[1.7rem] leading-none font-semibold tabular-nums"
+              >
+                {@report.summary.total}
+              </p>
+            </div>
+            <span class="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <.icon name="hero-server-stack" class="size-5" />
+            </span>
           </div>
-          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
-            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
-              Online
-            </p>
-            <p
-              id="report-summary-online"
-              class="mt-1 font-mono text-2xl font-semibold text-success"
-            >
-              {@report.summary.online}
-            </p>
+          <div class="marsad-card flex items-start justify-between p-4 sm:p-5">
+            <div>
+              <p class="text-[11px] font-semibold tracking-wider text-base-content/50 uppercase">
+                Online
+              </p>
+              <p
+                id="report-summary-online"
+                class="mt-1.5 font-mono text-[1.7rem] leading-none font-semibold text-success tabular-nums"
+              >
+                {@report.summary.online}
+              </p>
+            </div>
+            <span class="flex size-10 items-center justify-center rounded-xl bg-success/15 text-success">
+              <.icon name="hero-signal" class="size-5" />
+            </span>
           </div>
-          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
-            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
-              Offline
-            </p>
-            <p id="report-summary-offline" class="mt-1 font-mono text-2xl font-semibold text-error">
-              {@report.summary.offline}
-            </p>
+          <div class="marsad-card flex items-start justify-between p-4 sm:p-5">
+            <div>
+              <p class="text-[11px] font-semibold tracking-wider text-base-content/50 uppercase">
+                Offline
+              </p>
+              <p
+                id="report-summary-offline"
+                class="mt-1.5 font-mono text-[1.7rem] leading-none font-semibold text-error tabular-nums"
+              >
+                {@report.summary.offline}
+              </p>
+            </div>
+            <span class="flex size-10 items-center justify-center rounded-xl bg-error/15 text-error">
+              <.icon name="hero-x-circle" class="size-5" />
+            </span>
           </div>
-          <div class="rounded-box border border-base-content/10 bg-base-100 p-4">
-            <p class="text-[11px] font-medium tracking-wide text-base-content/50 uppercase">
-              Unknown / other
-            </p>
-            <p id="report-summary-other" class="mt-1 font-mono text-2xl font-semibold">
-              {@report.summary.other}
-            </p>
+          <div class="marsad-card flex items-start justify-between p-4 sm:p-5">
+            <div>
+              <p class="text-[11px] font-semibold tracking-wider text-base-content/50 uppercase">
+                Unknown / other
+              </p>
+              <p
+                id="report-summary-other"
+                class="mt-1.5 font-mono text-[1.7rem] leading-none font-semibold tabular-nums"
+              >
+                {@report.summary.other}
+              </p>
+            </div>
+            <span class="flex size-10 items-center justify-center rounded-xl bg-warning/15 text-warning">
+              <.icon name="hero-question-mark-circle" class="size-5" />
+            </span>
           </div>
         </section>
 
-        <section class="mt-8">
-          <h2 class="text-base font-semibold">Servers</h2>
-          <div class="mt-3 overflow-x-auto rounded-box border border-base-content/10">
-            <table id="report-servers" class="table table-sm w-full">
+        <section class="mt-10">
+          <h2 class="flex items-center gap-2 text-base font-semibold tracking-tight">
+            <.icon name="hero-server-stack" class="size-4.5 text-base-content/40" /> Servers
+          </h2>
+          <div class="marsad-card mt-3 overflow-x-auto">
+            <table
+              id="report-servers"
+              class="table table-sm w-full [&_th]:text-[11px] [&_th]:font-semibold [&_th]:tracking-wider [&_th]:text-base-content/50 [&_th]:uppercase"
+            >
               <thead>
                 <tr>
                   <th>Name</th>
@@ -170,16 +208,29 @@ defmodule MarsadWeb.ReportsLive do
                 <tr
                   :for={{server, snapshot} <- server_rows(@report)}
                   id={"report-server-#{server.id}"}
+                  class="transition-colors hover:bg-base-content/[0.03]"
                 >
                   <td class="font-semibold">{server.name}</td>
-                  <td class="font-mono text-xs">
+                  <td class="font-mono text-xs text-base-content/60">
                     {server.username}@{server.host}:{server.port}
                   </td>
-                  <td>{server.status}</td>
-                  <td class="font-mono text-xs">{snapshot_value(snapshot, :load1)}</td>
-                  <td class="font-mono text-xs">{memory_pct(snapshot)}</td>
-                  <td class="font-mono text-xs">{snapshot_value(snapshot, :disk_pct)}</td>
-                  <td class="font-mono text-xs text-base-content/60">
+                  <td>
+                    <span class={[
+                      "badge badge-sm gap-1.5 font-medium capitalize",
+                      server.status == "online" && "badge-success",
+                      server.status == "offline" && "badge-error",
+                      server.status not in ["online", "offline"] && "badge-ghost"
+                    ]}>
+                      <span class="size-1.5 rounded-full bg-current"></span>
+                      {server.status || "unknown"}
+                    </span>
+                  </td>
+                  <td class="font-mono text-xs tabular-nums">{snapshot_value(snapshot, :load1)}</td>
+                  <td class="font-mono text-xs tabular-nums">{memory_pct(snapshot)}</td>
+                  <td class="font-mono text-xs tabular-nums">
+                    {snapshot_value(snapshot, :disk_pct)}
+                  </td>
+                  <td class="font-mono text-xs text-base-content/60 tabular-nums">
                     {snapshot_time(snapshot)}
                   </td>
                 </tr>
@@ -191,20 +242,25 @@ defmodule MarsadWeb.ReportsLive do
           </p>
         </section>
 
-        <section class="mt-8">
-          <h2 class="text-base font-semibold">Recent activity</h2>
-          <ul id="report-activity" class="mt-3 divide-y divide-base-content/10">
+        <section class="mt-10">
+          <h2 class="flex items-center gap-2 text-base font-semibold tracking-tight">
+            <.icon name="hero-clock" class="size-4.5 text-base-content/40" /> Recent activity
+          </h2>
+          <ul id="report-activity" class="marsad-card mt-3 divide-y divide-base-content/8">
             <li
               :for={log <- @report.audits}
               id={"report-activity-#{log.id}"}
-              class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-sm"
+              class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5 text-sm transition-colors hover:bg-base-content/[0.03] sm:px-5"
             >
-              <span class="font-mono text-xs text-base-content/50">
+              <span class="font-mono text-xs text-base-content/45 tabular-nums">
                 {Calendar.strftime(log.inserted_at, "%m/%d %H:%M")}
               </span>
               <span class="font-semibold">{(log.server && log.server.name) || "deleted server"}</span>
-              <span class="text-base-content/70">{log.action}</span>
-              <span :if={log.container} class="truncate font-mono text-xs text-base-content/50">
+              <span class="text-base-content/75">{log.action}</span>
+              <span
+                :if={log.container}
+                class="truncate rounded-md bg-base-200 px-1.5 py-0.5 font-mono text-[11px] text-base-content/60"
+              >
                 {log.container}
               </span>
               <span :if={log.details} class="truncate text-xs text-base-content/50">
