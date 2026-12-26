@@ -721,7 +721,11 @@ defmodule MarsadWeb.DesktopLive do
   end
 
   def handle_event("monitor-server", %{"server_id" => ""}, socket) do
-    {:noreply, assign(socket, :monitor_server_id, nil)}
+    {:noreply,
+     socket
+     |> assign(:monitor_server_id, nil)
+     |> assign(:chart_last_ms, nil)
+     |> assign(:net_last_ms, nil)}
   end
 
   def handle_event("monitor-server", %{"server_id" => id}, socket) do
@@ -732,6 +736,8 @@ defmodule MarsadWeb.DesktopLive do
      |> assign(:monitor_server_id, sid)
      |> assign(:proc_page, 1)
      |> assign(:proc_filter, "")
+     |> assign(:chart_last_ms, nil)
+     |> assign(:net_last_ms, nil)
      |> fetch_metrics_async(sid)
      |> fetch_top_procs_async(sid)}
   end
@@ -2158,7 +2164,7 @@ defmodule MarsadWeb.DesktopLive do
       socket
       |> assign(:metrics, Map.put(socket.assigns.metrics, sid, result))
       |> assign(:metrics_loading, nil)
-      |> load_chart_data(sid)
+      |> load_chart_data(sid, :append)
 
     {:noreply, socket}
   end
@@ -3494,8 +3500,16 @@ defmodule MarsadWeb.DesktopLive do
 
   # Loads the resource chart (overall or per-core, per the toggle) and the
   # network throughput chart for the current duration, assigns them, and
-  # pushes both to their ChartHook canvases.
-  defp load_chart_data(socket, sid) when is_integer(sid) do
+  # pushes both to their TimelineHook charts.
+  #
+  # mode :full pushes the whole payload (initial load, duration/mode/
+  # server change). mode :append (the per-tick refresh path) pushes only
+  # points newer than the last pushed timestamp — the hook merges them
+  # into its existing series — while the assigns still carry the full
+  # data for sparklines and re-renders.
+  defp load_chart_data(socket, sid, mode \\ :full)
+
+  defp load_chart_data(socket, sid, mode) when is_integer(sid) do
     hours = duration_hours(Map.get(socket.assigns, :metrics_duration, "24h"))
 
     chart_data =
@@ -3507,14 +3521,64 @@ defmodule MarsadWeb.DesktopLive do
 
     net_chart_data = Marsad.Metrics.network_chart_data(sid, hours)
 
+    {chart_push, chart_last} =
+      chart_payload(chart_data, mode, Map.get(socket.assigns, :chart_last_ms))
+
+    {net_push, net_last} =
+      chart_payload(net_chart_data, mode, Map.get(socket.assigns, :net_last_ms))
+
     socket
     |> assign(:metrics_chart_data, chart_data)
     |> assign(:net_chart_data, net_chart_data)
-    |> push_event("chart_update", %{id: "metrics-chart-#{sid}", data: chart_data})
-    |> push_event("chart_update", %{id: "net-chart-#{sid}", data: net_chart_data})
+    |> assign(:chart_last_ms, chart_last)
+    |> assign(:net_last_ms, net_last)
+    |> push_chart("metrics-chart-#{sid}", chart_push)
+    |> push_chart("net-chart-#{sid}", net_push)
   end
 
-  defp load_chart_data(socket, _sid), do: socket
+  defp load_chart_data(socket, _sid, _mode), do: socket
+
+  defp push_chart(socket, _id, nil), do: socket
+
+  defp push_chart(socket, id, data),
+    do: push_event(socket, "chart_update", %{id: id, data: data})
+
+  defp chart_payload(data, :full, _last_ms), do: {data, max_time_ms(data)}
+  defp chart_payload(data, :append, nil), do: {data, max_time_ms(data)}
+
+  defp chart_payload(data, :append, last_ms) do
+    times = Map.get(data, :times) || []
+
+    idxs =
+      times
+      |> Enum.with_index()
+      |> Enum.filter(fn {t, _i} -> is_integer(t) and t > last_ms end)
+      |> Enum.map(&elem(&1, 1))
+
+    case idxs do
+      [] ->
+        {nil, last_ms}
+
+      _ ->
+        sliced = %{
+          labels: Enum.map(idxs, &Enum.at(data.labels || [], &1)),
+          times: Enum.map(idxs, &Enum.at(times, &1)),
+          append: true,
+          datasets:
+            Enum.map(data.datasets || [], fn ds ->
+              Map.put(ds, :data, Enum.map(idxs, &Enum.at(ds.data || [], &1)))
+            end)
+        }
+
+        {sliced, max_time_ms(data) || last_ms}
+    end
+  end
+
+  defp max_time_ms(data) do
+    (Map.get(data, :times) || [])
+    |> Enum.filter(&is_integer/1)
+    |> Enum.max(fn -> nil end)
+  end
 
   defp bar_class(pct) when pct >= 90, do: "bg-red-500"
   defp bar_class(pct) when pct >= 70, do: "bg-amber-500"

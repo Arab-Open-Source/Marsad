@@ -33,7 +33,8 @@ export const TimelineHook = {
 
     this.handleEvent("chart_update", ({ id, data }) => {
       if (this.el.id === id) {
-        this._data = data
+        if (data && data.append) this._mergeAppend(data)
+        else this._data = data
         this._render()
       }
     })
@@ -41,6 +42,38 @@ export const TimelineHook = {
 
   destroyed() {
     if (this._ro) this._ro.disconnect()
+  },
+
+  // Merge an incremental payload ({append: true, labels, times, datasets})
+  // into the current series. Overlapping timestamps (same-ms re-push or a
+  // cached tick) replace the tail instead of duplicating points.
+  _mergeAppend(data) {
+    const cur = this._data
+    if (!cur || !Array.isArray(cur.times) || !Array.isArray(data.times) || data.times.length === 0) {
+      this._data = data
+      return
+    }
+
+    const firstNew = data.times[0]
+    let keepCount = cur.times.length
+    if (firstNew != null) {
+      const cut = cur.times.findIndex((t) => t != null && t >= firstNew)
+      if (cut >= 0) keepCount = cut
+    }
+
+    cur.labels = (cur.labels || []).slice(0, keepCount).concat(data.labels || [])
+    cur.times = cur.times.slice(0, keepCount).concat(data.times)
+
+    const byLabel = new Map((cur.datasets || []).map((d) => [d.label, d]))
+    ;(data.datasets || []).forEach((ds) => {
+      const existing = byLabel.get(ds.label)
+      if (!existing) {
+        const padded = Array(keepCount).fill(null).concat(ds.data || [])
+        cur.datasets.push({ ...ds, data: padded })
+      } else {
+        existing.data = (existing.data || []).slice(0, keepCount).concat(ds.data || [])
+      }
+    })
   },
 
   _parseData() {
